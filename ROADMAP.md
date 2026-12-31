@@ -38,4 +38,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 4. v0.6.0 — Assistance request lifecycle. Queue and acknowledged state on cards and list, explicit retry after an acknowledgement, refresh on state changes, case-insensitive UUID compatibility and idempotent acknowledgement; tested pending/handled transitions.
 
+5. v0.7.0 — Sync health and storage recovery. Displays actual producer check receipt separately from feed modification, flags stale/error states, retains last readable feed and protects corrupted local state; adds atomic record-sync adapter and regression tests.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

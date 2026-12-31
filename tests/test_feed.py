@@ -33,6 +33,12 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],[item])
         self.assertNotEqual(self.run_feed("replace",data=json.dumps([dict(item,priority=4)])).returncode,0)
         self.assertNotEqual(self.run_feed("replace",data=json.dumps([dict(item,startsAt="2027-01-05T00:00:00Z")])).returncode,0)
+    def test_sync_receipt(self):
+        self.assertEqual(self.run_feed("record-sync","ok").returncode,0)
+        status=json.loads((self.root/"sync-status.json").read_text())
+        self.assertEqual(status["status"],"ok")
+        self.assertNotEqual(self.run_feed("record-sync","invalid").returncode,0)
+        self.assertEqual(json.loads((self.root/"sync-status.json").read_text()),status)
     def test_requests(self):
         import uuid
         req_id=str(uuid.uuid4())

@@ -36,13 +36,17 @@ def validate(items):
     return items
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("command",choices=["replace","show","pending-requests","ack"])
+    parser.add_argument("command",choices=["replace","show","pending-requests","ack","record-sync"])
     parser.add_argument("id",nargs="?")
     args=parser.parse_args()
     if args.command=="replace":
         items=validate(json.load(sys.stdin)); dump(ROOT/"reminders.json",items); print(f"Saved {len(items)} reminders")
     elif args.command=="show":
         print(json.dumps({"reminders":read(ROOT/"reminders.json",[]),"state":read(ROOT/"state.json",{}), "manual_reminders":read(ROOT/"manual-reminders.json",[])},ensure_ascii=False,indent=2))
+    elif args.command=="record-sync":
+        if args.id not in ("ok","error"): raise ValueError("Expected ok or error")
+        checked=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dump(ROOT/"sync-status.json",{"checkedAt":checked,"status":args.id})
     elif args.command=="pending-requests":
         print(json.dumps([read(p,{}) for p in sorted((ROOT/"requests").glob("*.json"))],ensure_ascii=False,indent=2))
     elif args.command=="ack":

@@ -34,6 +34,10 @@ struct HelpRequest: Codable {
     let source: String?
     let createdAt: Date
 }
+struct SyncHeartbeat: Codable, Equatable {
+    let checkedAt: Date
+    let status: String
+}
 struct HistoryEntry: Codable, Equatable, Identifiable {
     var reminder: Reminder
     var completedAt: Date?
@@ -63,6 +67,7 @@ enum AppPaths {
             .appendingPathComponent("Library/Application Support/DotBubble", isDirectory: true)
     }
     static var feed: URL { base.appendingPathComponent("reminders.json") }
+    static var heartbeat: URL { base.appendingPathComponent("sync-status.json") }
     static var manual: URL { base.appendingPathComponent("manual-reminders.json") }
     static var state: URL { base.appendingPathComponent("state.json") }
     static var requests: URL { base.appendingPathComponent("requests", isDirectory: true) }
@@ -79,6 +84,9 @@ final class Inbox {
     private var feedReminders: [Reminder] = []
     private var manualReminders: [Reminder] = []
     private var manualReadable = true
+    private var feedReadable = true
+    private var stateReadable = true
+    private(set) var stateIssue: String? = nil
     static let manualPrefix = "manual:"
     func isManual(_ reminder: Reminder) -> Bool { manualReminders.contains { $0.id == reminder.id } }
     init() {
@@ -86,7 +94,12 @@ final class Inbox {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do { try AppPaths.prepare() } catch { NSLog("Cannot prepare app storage: %@", error.localizedDescription) }
-        if let data = try? Data(contentsOf: AppPaths.state), let decoded = try? decoder.decode(LocalState.self, from: data) { state = decoded }
+        do { let data = try Data(contentsOf: AppPaths.state); state = try decoder.decode(LocalState.self, from: data) }
+        catch {
+            if (error as NSError).code != NSFileReadNoSuchFileError {
+                stateReadable = false; stateIssue = "状态文件无法读取，已保留原文件"
+            }
+        }
         reload()
         // Migrate completed IDs from versions before history when the source item is still present.
         let known = Set(state.history.map(\.id))
@@ -94,11 +107,14 @@ final class Inbox {
         if !missing.isEmpty { state.history.append(contentsOf: missing.map { HistoryEntry(reminder: $0, completedAt: nil) }); save() }
     }
     func reload() {
-        if let data = try? Data(contentsOf: AppPaths.feed),
-           let decoded = try? decoder.decode([Reminder].self, from: data) {
+        do {
+            let data = try Data(contentsOf: AppPaths.feed)
+            let decoded = try decoder.decode([Reminder].self, from: data)
             var seen = Set<String>()
             feedReminders = decoded.filter { !$0.id.isEmpty && !$0.title.isEmpty && seen.insert($0.id).inserted }
-        }
+            feedReadable = true
+        } catch { feedReadable = (error as NSError).code == NSFileReadNoSuchFileError && feedReminders.isEmpty }
+
         do {
             let data = try Data(contentsOf: AppPaths.manual)
             let decoded = try decoder.decode([Reminder].self, from: data)
@@ -155,6 +171,7 @@ final class Inbox {
         return reminder
     }
     func deleteManual(_ id: String) throws {
+        guard stateReadable else { throw CocoaError(.fileReadCorruptFile) }
         reload()
         guard manualReminders.contains(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
         guard !pendingHelpIDs().contains(id) else { throw NSError(domain: "DotBubble", code: 1, userInfo: [NSLocalizedDescriptionKey: "这条待办正在等待协助，处理后再删除。"]) }
@@ -177,28 +194,53 @@ final class Inbox {
     func next(now: Date = Date(), minimumRepeat: TimeInterval = 3600) -> Reminder? {
         pending(now: now).first { (state.lastShown[$0.id] ?? .distantPast).addingTimeInterval(minimumRepeat) <= now }
     }
-    func save() {
-        do { try encoder.encode(state).write(to: AppPaths.state, options: [.atomic]); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: AppPaths.state.path) }
-        catch { NSLog("Cannot save reminder status: %@", error.localizedDescription) }
+    @discardableResult
+    func save() -> Bool {
+        guard stateReadable else { return false }
+        do {
+            try encoder.encode(state).write(to: AppPaths.state, options: [.atomic])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: AppPaths.state.path)
+            stateIssue = nil; return true
+        } catch { stateIssue = "状态保存失败，原记录已保留"; return false }
     }
-    func shown(_ id: String) { state.lastShown[id] = Date(); save() }
+    func shown(_ id: String) { let before = state; state.lastShown[id] = Date(); if !save() { state = before } }
+    func syncLabel(now: Date = Date()) -> String {
+        if let issue = stateIssue { return issue }
+        if !manualReadable { return "个人待办文件异常 · 已保留" }
+        if !feedReadable { return "同步数据异常 · 显示上次内容" }
+        if let data = try? Data(contentsOf: AppPaths.heartbeat),
+           let status = try? decoder.decode(SyncHeartbeat.self, from: data) {
+            let label = status.checkedAt.formatted(.dateTime.month().day().hour().minute())
+            if status.status != "ok" { return "同步未成功 · " + label }
+            if now.timeIntervalSince(status.checkedAt) > 3*3600 { return "同步可能已暂停 · " + label }
+            return "最近同步 " + label
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: AppPaths.feed.path), let modified = attrs[.modificationDate] as? Date {
+            return "数据更新 " + modified.formatted(.dateTime.month().day().hour().minute()) + " · 未连接回执"
+        }
+        return "仅本地待办 · 等待首次同步"
+    }
     func complete(_ id: String) {
         guard let r = reminders.first(where: { $0.id == id }), !state.completed.contains(id) else { return }
+        let before = state
         state.completed.insert(id); state.snoozed.removeValue(forKey: id)
         state.history.removeAll { $0.id == id }
         state.history.insert(HistoryEntry(reminder: r, completedAt: Date()), at: 0)
-        save()
+        if !save() { state = before }
     }
     func restore(_ id: String) {
         guard reminders.contains(where: { $0.id == id }) else { return }
+        let before = state
         state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id)
-        state.history.removeAll { $0.id == id }; save()
+        state.history.removeAll { $0.id == id }; if !save() { state = before }
     }
     func history() -> [HistoryEntry] {
         state.history.filter { state.completed.contains($0.id) }
             .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
-    func snooze(_ id: String, seconds: TimeInterval = 1800) { state.snoozed[id] = Date().addingTimeInterval(seconds); save() }
+    func snooze(_ id: String, seconds: TimeInterval = 1800) {
+        let before = state; state.snoozed[id] = Date().addingTimeInterval(seconds); if !save() { state = before }
+    }
     func helpEvents(in directory: URL) -> [HelpRequest] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { url in
@@ -720,6 +762,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var dashboardCategory = ""
     var lastReadyIDs: [String] = []
     var lastHelp: [String: AssistanceStatus] = [:]
+    var lastSyncLabel = ""
     var detailWasAutomatic = false
     var mode: String = "closed"
     var presentation = UUID()
@@ -774,7 +817,9 @@ final class DotApp: NSObject, NSApplicationDelegate {
         lastHelp = help
         let changed = lastReadyIDs != ready.map(\.id)
         lastReadyIDs = ready.map(\.id)
-        if previous != inbox.reminders || changed || helpChanged {
+        let sync = inbox.syncLabel()
+        let syncChanged = sync != lastSyncLabel; lastSyncLabel = sync
+        if previous != inbox.reminders || changed || helpChanged || syncChanged {
             if mode == "dashboard" { openDashboard() }
             else if let r = active, !inbox.reminders.contains(where: { $0.id == r.id }) { dismiss() }
             else if helpChanged, let r = active, !detailWasAutomatic { show(r, automatic: false) }
@@ -784,10 +829,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         if let r = inbox.next() { show(r, automatic: true); nextPop = Date().addingTimeInterval(interval) }
     }
     func syncText() -> String {
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: AppPaths.feed.path), let modified = attrs[.modificationDate] as? Date {
-            return "数据更新 " + modified.formatted(.dateTime.hour().minute())
-        }
-        return "等待首次同步"
+        return inbox.syncLabel()
     }
     func toggle() {
         inbox.reload()
@@ -969,12 +1011,22 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     let reopened = Inbox(); precondition(reopened.history().first?.id == high.id && !reopened.pending().contains { $0.id == high.id })
     reopened.restore(high.id); precondition(reopened.history().isEmpty == false || !reopened.state.completed.contains(high.id))
     precondition(reopened.pending().contains { $0.id == high.id } && !reopened.history().contains { $0.id == high.id })
+    try encoder.encode(SyncHeartbeat(checkedAt: now, status: "ok")).write(to: AppPaths.heartbeat)
+    precondition(inbox.syncLabel(now: now).contains("最近同步"))
+    precondition(inbox.syncLabel(now: now.addingTimeInterval(4*3600)).contains("暂停"))
+    try Data("invalid-feed".utf8).write(to: AppPaths.feed)
+    let beforeFeedError = inbox.reminders; inbox.reload()
+    precondition(inbox.reminders == beforeFeedError && inbox.syncLabel().contains("异常"))
     // Invalid manual data is surfaced, not silently replaced.
     try Data("invalid-json".utf8).write(to: AppPaths.manual)
     do {
         _ = try inbox.saveManual(title: "Must not overwrite", body: "", category: "个人", due: nil)
         preconditionFailure("Damaged manual file was overwritten")
     } catch { precondition((try? String(contentsOf: AppPaths.manual, encoding: .utf8)) == "invalid-json") }
+    try Data("invalid-state".utf8).write(to: AppPaths.state)
+    let corrupt = Inbox()
+    corrupt.complete(high.id)
+    precondition((try? String(contentsOf: AppPaths.state, encoding: .utf8)) == "invalid-state")
     print("PASS: ordering, deduplication, cooldown, snooze, persistence, help queue; manual create/edit/delete, feed isolation and corruption guard")
 } else {
     let app = NSApplication.shared
