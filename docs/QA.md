@@ -9,3 +9,6 @@ Ten successive improvement rounds, from the v0.2 baseline. Each increment has a 
 **Not claimed yet**: extended daily field testing, physical multi-display and sleep/wake testing, notarized public distribution, login item registration on the installed app, end-to-end live AI response latency. No login item enabled by the agent. The local companion is separate from the assistant's email/calendar connectors. It requires a working producer to sync, and is not an official ChatGPT plugin.
 
 Report reproducible issues with version, macOS version, expected and actual behavior. Do not upload private reminders, email content, local request files, credentials, or personal screenshots.
+
+## v0.13.0
+Speech mode render previews and left/right/vertical placement, title compaction, legacy storage and all previous regression tests verified. Normal launch remains orb-only, and expanded task details stay on demand.

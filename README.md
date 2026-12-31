@@ -4,17 +4,20 @@
 
 **A lightweight, native macOS desktop companion for the things that actually need your attention.**
 
-[![Version](https://img.shields.io/badge/version-0.12.0-8DF0C0?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.13.0-8DF0C0?style=flat-square)](CHANGELOG.md)
 [![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
 
-<img src="docs/card.png" alt="DotBubble reminder card rendered using fictional data" width="370">
+<img src="docs/orb.png" alt="Small idle companion orb" width="60">
+<img src="docs/speech.png" alt="Companion speaking one short sentence" width="320">
+<br>
+<img src="docs/card.png" alt="Expanded reminder detail, opened on demand" width="370">
 <img src="docs/inbox.png" alt="DotBubble dark inbox using fictional data" width="370">
 <img src="docs/inbox-light.png" alt="DotBubble light inbox using fictional data" width="370">
 
 </div>
 
-DotBubble lives in a draggable desktop orb, shows one actionable card at a time, and gives you a compact inbox with your pending, snoozed and handled items, including tasks you create yourself. It is an independent early-stage project, not an official ChatGPT plugin.
+DotBubble lives in a tiny draggable 48-point companion orb. During everyday computer use, it occasionally speaks one short sentence in a small chat bubble that disappears automatically. Click the orb for the complete inbox or the speech for a detailed reminder. Your pending, snoozed and handled items stay hidden until you need them. It is an independent early-stage project, not an official ChatGPT plugin.
 
 ## Features in the current release candidate
 
@@ -23,7 +26,7 @@ DotBubble lives in a draggable desktop orb, shows one actionable card at a time,
 - Request assistant help, view pending/acknowledged status, and request again after a confirmed response.
 - Configure 15–120 minute intervals, active hours (including overnight), popup duration, temporary pause, automatic popups and dark/light/system appearance.
 - Native desktop orb and menu bar, display-aware placement, persisted cooldown and wake grace period, reduced-motion and accessible controls.
-- First-run guide, independent local storage and safe install/upgrade/uninstall. Optional macOS login item is not enabled by default.
+- On-demand welcome guide, independent local storage and safe install/upgrade/uninstall. Optional macOS login item is not enabled by default.
 
 ## Why DotBubble?
 
@@ -44,7 +47,7 @@ python3 tests/test_feed.py
 ./scripts/install.sh
 ```
 
-The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, the installer places the built app in your Applications directory, keeps previous versions in a local backup folder and preserves runtime files. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to toggle the inbox; drag it to reposition (position persists). Choose a 15-, 30-, 60- or 120-minute cadence and snooze individual items. The default automatic popup window is 08:00–22:00 local time. The settings panel allows you to manage a login item; macOS may require approval or a differently signed app, and nothing is enabled automatically. To remove the app, first disable the login item, then use `./scripts/uninstall.sh`; it moves the app to Trash and leaves private task data and preferences intact.
+The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, the installer places the built app in your Applications directory, keeps previous versions in a local backup folder and preserves runtime files. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to open or hide the inbox; when a speech bubble is visible, clicking the orb opens the inbox, while clicking its text opens just that reminder. Drag the orb to reposition (position persists). Choose a 15-, 30-, 60- or 120-minute cadence and a 10-, 15- or 30-second speech bubble. The default speech duration is 15 seconds; old 70/120-second card settings migrate to 15. Use the menu item **预览一句话提醒** to preview a harmless example without marking a real item as shown. The default automatic popup window is 08:00–22:00 local time. The settings panel allows you to manage a login item; macOS may require approval or a differently signed app, and nothing is enabled automatically. To remove the app, first disable the login item, then use `./scripts/uninstall.sh`; it moves the app to Trash and leaves private task data and preferences intact.
 
 ### Personal reminders
 

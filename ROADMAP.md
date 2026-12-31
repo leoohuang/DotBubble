@@ -50,4 +50,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 10. v0.12.0 — Integrated release candidate QA. Legacy feed compatibility, linear-time assistance refresh, robust request parsing, scrollable detail, reserved local namespace, secure install and macOS 13 deployment target; full model/adapter and native smoke tests before release.
 
+11. v0.13.0 — quiet companion mode in response to user feedback; small idle face and transient one-line speech.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

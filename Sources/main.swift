@@ -14,6 +14,10 @@ struct Reminder: Codable, Equatable {
     var priority: Int? = nil // 0 low, 1 normal, 2 high; older feeds default to normal.
     var startsAt: Date? = nil
     var priorityValue: Int { min(2, max(0, priority ?? 1)) }
+    var speechText: String {
+        let compact = title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return compact.count > 56 ? String(compact.prefix(55)) + "…" : compact
+    }
     func matches(_ query: String, category selected: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (selected.isEmpty || category == selected) &&
@@ -54,11 +58,11 @@ struct NotificationPreferences: Equatable {
     var interval: Int = 30
     var activeStart: Int = 8
     var activeEnd: Int = 22
-    var popupSeconds: Int = 70
+    var popupSeconds: Int = 15
     var automatic: Bool = true
     var appearance: String = "dark"
     static let intervals = [15, 30, 60, 120]
-    static let durations = [30, 70, 120]
+    static let durations = [10, 15, 30]
     static func allowed(hour: Int, start: Int, end: Int) -> Bool {
         if start == end { return true }
         return start < end ? hour >= start && hour < end : hour >= start || hour < end
@@ -67,10 +71,10 @@ struct NotificationPreferences: Equatable {
         let interval = Int(defaults.double(forKey: "popupInterval") / 60)
         let start = defaults.object(forKey: "activeStart") as? Int ?? 8
         let end = defaults.object(forKey: "activeEnd") as? Int ?? 22
-        let duration = defaults.object(forKey: "popupSeconds") as? Int ?? 70
+        let duration = defaults.object(forKey: "popupSeconds") as? Int ?? 15
         return NotificationPreferences(interval: intervals.contains(interval) ? interval : 30,
             activeStart: (0...23).contains(start) ? start : 8, activeEnd: (0...23).contains(end) ? end : 22,
-            popupSeconds: durations.contains(duration) ? duration : 70,
+            popupSeconds: durations.contains(duration) ? duration : 15,
             automatic: defaults.object(forKey: "automaticPopups") as? Bool ?? true,
             appearance: ["dark","light","system"].contains(defaults.string(forKey: "appearance") ?? "") ? defaults.string(forKey: "appearance")! : "dark")
     }
@@ -317,6 +321,12 @@ final class Inbox {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 }
+enum SpeechTail { case left, right, top, bottom }
+struct SpeechPlacement {
+    var rect: NSRect
+    var tail: SpeechTail
+    var anchor: CGFloat
+}
 enum PanelPlacement {
     static func closest(_ point: NSPoint, areas: [NSRect]) -> NSRect {
         let fallback = NSRect(x: 0, y: 0, width: 1200, height: 800)
@@ -332,6 +342,23 @@ enum PanelPlacement {
         let h = min(rect.height, max(1, area.height - 2*margin))
         return NSRect(x: min(max(rect.minX, area.minX + margin), area.maxX - w - margin),
                       y: min(max(rect.minY, area.minY + margin), area.maxY - h - margin), width: w, height: h)
+    }
+    static func speech(near orb: NSRect, width: CGFloat, height: CGFloat, area: NSRect) -> SpeechPlacement {
+        let gap: CGFloat = 4, margin: CGFloat = 7
+        let w = min(width, max(1, area.width - 2*margin))
+        let h = min(height, max(1, area.height - 2*margin))
+        let leftSpace = orb.minX - area.minX - margin
+        let rightSpace = area.maxX - orb.maxX - margin
+        if max(leftSpace, rightSpace) >= w + gap {
+            let onLeft = leftSpace >= w + gap && (rightSpace < w + gap || leftSpace >= rightSpace)
+            let raw = NSRect(x: onLeft ? orb.minX-w-gap : orb.maxX+gap, y: orb.midY-h/2, width: w, height: h)
+            let rect = clamp(raw, to: area, margin: margin)
+            return SpeechPlacement(rect: rect, tail: onLeft ? .right : .left, anchor: rect.maxY-orb.midY)
+        }
+        let above = area.maxY-orb.maxY >= orb.minY-area.minY
+        let raw = NSRect(x: orb.midX-w/2, y: above ? orb.maxY+gap : orb.minY-h-gap, width: w, height: h)
+        let rect = clamp(raw,to: area,margin: margin)
+        return SpeechPlacement(rect: rect, tail: above ? .bottom : .top, anchor: orb.midX-rect.minX)
     }
     static func card(near orb: NSRect, width: CGFloat, height: CGFloat, area: NSRect) -> NSRect {
         let w = min(width, max(1, area.width-24)), h = min(height, max(1, area.height-24))
@@ -360,6 +387,84 @@ private let textColor = themed((0.96,0.98,0.97),(0.06,0.14,0.12))
 private let accentText = themed((0.065,0.092,0.10),(0.99,1,1))
 private let gradientStart = themed((0.13,0.18,0.17),(0.93,0.97,0.94))
 private let divider = textColor.opacity(0.12)
+
+struct CompanionOrb: View {
+    var speaking = false
+    var body: some View {
+        ZStack {
+            Circle().fill(LinearGradient(colors: [Color(red:0.20,green:0.36,blue:0.30), Color(red:0.055,green:0.12,blue:0.11)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Circle().strokeBorder(Color(red:0.60,green:0.96,blue:0.78).opacity(speaking ? 0.95 : 0.45),lineWidth:1.2)
+            VStack(spacing: 3.5) {
+                HStack(spacing: 7) {
+                    Capsule().fill(Color(red:0.68,green:0.99,blue:0.83)).frame(width: 4.5,height:7)
+                    Capsule().fill(Color(red:0.68,green:0.99,blue:0.83)).frame(width: 4.5,height:7)
+                }
+                if speaking { Ellipse().fill(Color(red:0.68,green:0.99,blue:0.83)).frame(width: 5,height:4) }
+                else {
+                    Path { p in p.move(to:CGPoint(x:0,y:0)); p.addQuadCurve(to:CGPoint(x:7,y:0),control:CGPoint(x:3.5,y:4)) }
+                        .stroke(Color(red:0.68,green:0.99,blue:0.83),style:StrokeStyle(lineWidth:1.3,lineCap:.round)).frame(width:7,height:3)
+                }
+            }.offset(y:1)
+        }.padding(3).frame(width:48,height:48).accessibilityHidden(true)
+    }
+}
+struct SpeechShape: Shape {
+    let tail: SpeechTail
+    let anchor: CGFloat
+    func path(in rect: CGRect) -> Path {
+        let t: CGFloat = 9
+        var body = rect.insetBy(dx: 2,dy: 2)
+        switch tail {
+        case .left: body.origin.x += t; body.size.width -= t
+        case .right: body.size.width -= t
+        case .top: body.origin.y += t; body.size.height -= t
+        case .bottom: body.size.height -= t
+        }
+        let r = min(17,min(body.width,body.height)/2)
+        var p = Path(roundedRect:body,cornerRadius:r)
+        var tri = Path()
+        if tail == .left || tail == .right {
+            let y = min(max(anchor,body.minY+r+7),body.maxY-r-7)
+            let x = tail == .left ? body.minX+1 : body.maxX-1
+            let tip = tail == .left ? x-t : x+t
+            tri.move(to:CGPoint(x:x,y:y-7)); tri.addLine(to:CGPoint(x:tip,y:y))
+            tri.addLine(to:CGPoint(x:x,y:y+7)); tri.closeSubpath()
+        } else {
+            let x = min(max(anchor,body.minX+r+7),body.maxX-r-7)
+            let y = tail == .top ? body.minY+1 : body.maxY-1
+            let tip = tail == .top ? y-t : y+t
+             tri.move(to:CGPoint(x:x-7,y:y)); tri.addLine(to:CGPoint(x:x,y:tip)); tri.addLine(to:CGPoint(x:x+7,y:y)); tri.closeSubpath()
+        }
+        p.addPath(tri); return p
+    }
+}
+struct SpeechBubble: View {
+    let text: String
+    let tail: SpeechTail
+    let anchor: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    var open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            Text(text)
+                .font(.system(size: 14,weight: .medium))
+                .foregroundStyle(textColor)
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity,maxHeight: .infinity,alignment:.leading)
+                .padding(.leading,tail == .left ? 23 : 14)
+                .padding(.trailing,tail == .right ? 23 : 14)
+                .padding(.top,tail == .top ? 15 : 8)
+                .padding(.bottom,tail == .bottom ? 15 : 8)
+                .background(SpeechShape(tail:tail,anchor:anchor).fill(surface))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .frame(width:width,height:height)
+        .accessibilityLabel(text)
+        .accessibilityHint("点开查看这条提醒")
+    }
+}
 
 struct CapsuleLabel: View {
     var symbol: String
@@ -672,7 +777,7 @@ struct SettingsDashboard: View {
                     Picker("结束", selection: $preferences.activeEnd) { ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) } }
                 }
                 Text(preferences.windowLabel + " · 相同时间表示全天").font(.system(size: 10)).foregroundStyle(muted)
-                Text("自动卡片停留时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                Text("一句话气泡停留时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
                 Picker("停留时间", selection: $preferences.popupSeconds) {
                     ForEach(NotificationPreferences.durations, id: \.self) { Text("\($0) 秒").tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
@@ -910,36 +1015,21 @@ final class BubbleView: NSView {
     private var startMouse: NSPoint?
     private var startOrigin: NSPoint?
     private var didDrag = false
-    var count = 0 { didSet { needsDisplay = true; setAccessibilityLabel("DotBubble，\(count) 项待办") } }
+    var count = 0 { didSet { setAccessibilityLabel("DotBubble，\(count) 项待办") } }
+    private var face: NSHostingView<CompanionOrb>?
+    var speaking = false { didSet { face?.rootView = CompanionOrb(speaking: speaking) } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true); setAccessibilityRole(.button)
         setAccessibilityLabel("DotBubble，0 项待办")
         setAccessibilityHelp("打开待办；可拖动改变位置")
+        let host = NSHostingView(rootView: CompanionOrb())
+        host.frame = bounds; host.autoresizingMask = [.width,.height]
+        addSubview(host); face = host
     }
     required init?(coder: NSCoder) { super.init(coder: coder) }
     override func accessibilityPerformPress() -> Bool { onClick?(); return true }
-    override func draw(_ dirtyRect: NSRect) {
-        let b = bounds.insetBy(dx: 4, dy: 4)
-        let circle = NSBezierPath(ovalIn: b)
-        let gradient = NSGradient(starting: NSColor(red: 0.18, green: 0.31, blue: 0.26, alpha: 1), ending: NSColor(red: 0.07, green: 0.11, blue: 0.11, alpha: 1))
-        gradient?.draw(in: circle, angle: -50)
-        NSColor(red: 0.61, green: 0.96, blue: 0.78, alpha: 0.55).setStroke(); circle.lineWidth = 1.4; circle.stroke()
-        if let symbol = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "DotBubble") {
-            let config = NSImage.SymbolConfiguration(pointSize: 26, weight: .medium).applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(red: 0.60, green: 0.97, blue: 0.77, alpha: 1)]))
-            let icon = symbol.withSymbolConfiguration(config) ?? symbol
-            let iconSize: CGFloat = 29
-            icon.draw(in: NSRect(x: (bounds.width-iconSize)/2, y: (bounds.height-iconSize)/2, width: iconSize, height: iconSize))
-        }
-        if count > 0 {
-            let badge = NSBezierPath(ovalIn: NSRect(x: 44, y: 44, width: 18, height: 18))
-            NSColor(red: 0.60, green: 0.97, blue: 0.77, alpha: 1).setFill(); badge.fill()
-            let number = (count > 9 ? "9+" : String(count)) as NSString
-            let a: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold), .foregroundColor: NSColor(red: 0.07, green: 0.11, blue: 0.11, alpha: 1)]
-            let s = number.size(withAttributes: a)
-            number.draw(at: NSPoint(x: 53-s.width/2, y: 53-s.height/2), withAttributes: a)
-        }
-    }
+    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
     override func mouseDown(with event: NSEvent) { startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false }
     override func mouseDragged(with event: NSEvent) {
         guard let startMouse, let startOrigin, let window else { return }
@@ -992,12 +1082,12 @@ final class DotApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         applyAppearance()
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-78
+        let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-62
         let y = UserDefaults.standard.object(forKey: "orbY") as? Double ?? area.minY+94
-        let desired = NSRect(x: x, y: y, width: 64, height: 64)
+        let desired = NSRect(x: x, y: y, width: 48, height: 48)
         let chosen = PanelPlacement.closest(NSPoint(x: desired.midX, y: desired.midY), areas: NSScreen.screens.map(\.visibleFrame))
         orb = makePanel(rect: PanelPlacement.clamp(desired, to: chosen))
-        badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+        badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 48, height: 48))
         badge.onClick = { [weak self] in self?.toggle() }
         badge.onDragEnd = { [weak self] in self?.savePosition() }
         orb.contentView = badge
@@ -1010,6 +1100,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "提醒设置", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
+        menu.addItem(withTitle: "预览一句话提醒", action: #selector(previewSpeech), keyEquivalent: "")
         menu.addItem(withTitle: "使用指南", action: #selector(openWelcome), keyEquivalent: "")
         menu.addItem(withTitle: "打开 ChatGPT", action: #selector(openChat), keyEquivalent: "")
         menu.addItem(.separator())
@@ -1017,8 +1108,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
         for menuItem in menu.items { menuItem.target = self }
         item.menu = menu
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
-        else if !UserDefaults.standard.bool(forKey: "onboardingSeen") && inbox.reminders.isEmpty { openWelcome() }
-        else { UserDefaults.standard.set(true, forKey: "onboardingSeen") }
+        else if CommandLine.arguments.contains("--preview-speech") { previewSpeech() }
+        // The dashboard and onboarding are always opt-in; a normal launch leaves only the orb.
         refresh()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wakeFromSleep), name: NSWorkspace.didWakeNotification, object: nil)
@@ -1031,7 +1122,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
         orb.setFrame(PanelPlacement.clamp(orb.frame, to: area), display: true)
         UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
-        card?.setFrame(position(width: panelSize.width, height: panelSize.height), display: true)
+        if mode == "speech" { dismiss() }
+        else { card?.setFrame(position(width: panelSize.width, height: panelSize.height), display: true) }
     }
     @objc func screenChanged() { savePosition() }
     @objc func wakeFromSleep() {
@@ -1079,7 +1171,9 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     func toggle() {
         inbox.reload()
-        if card != nil { dismiss() } else { userDashboard() }
+        if mode == "speech" { userDashboard() }
+        else if card != nil { dismiss() }
+        else { userDashboard() }
     }
     @objc func userDashboard() {
         openDashboard()
@@ -1089,10 +1183,11 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX, y: orb.frame.midY), areas: NSScreen.screens.map(\.visibleFrame))
         return PanelPlacement.card(near: orb.frame, width: width, height: height, area: area)
     }
-    func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, automatic: Bool) {
+    func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, automatic: Bool, placedAt: NSRect? = nil) {
         let fresh = card == nil
         panelSize = NSSize(width: width, height: height)
-        let rect = position(width: width, height: height)
+        let rect = placedAt ?? position(width: width,height: height)
+        badge.speaking = mode == "speech"
         let w = card ?? makePanel(rect: rect)
         let epoch = UUID()
         presentation = epoch
@@ -1124,8 +1219,27 @@ final class DotApp: NSObject, NSApplicationDelegate {
             }
         }
     }
+    @objc func previewSpeech() {
+        let sample = Reminder(id: "preview-only", title: "嘿，今天还有什么需要我帮忙吗？", body: "这是简短提醒的预览。", category: "预览")
+        showSpeech(sample, recordShown: false, preview: true)
+    }
+    func showSpeech(_ r: Reminder, recordShown: Bool, preview: Bool = false) {
+        active = preview ? nil : r
+        mode = "speech"; detailWasAutomatic = true
+        let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX,y: orb.frame.midY),areas:NSScreen.screens.map(\.visibleFrame))
+        let placement = PanelPlacement.speech(near:orb.frame,width:254,height:76,area:area)
+        let view = SpeechBubble(text:r.speechText,tail:placement.tail,anchor:placement.anchor,width:placement.rect.width,height:placement.rect.height,
+            open:{ [weak self] in
+                guard let self else { return }
+                if preview { self.userDashboard() }
+                else { self.show(r,automatic:false,recordShown:false) }
+            })
+        render(view,width:placement.rect.width,height:placement.rect.height,automatic:true,placedAt:placement.rect)
+        if recordShown { inbox.shown(r.id) }
+    }
     func show(_ r: Reminder?, automatic: Bool, recordShown: Bool = true) {
-        active = r; mode = "detail"; detailWasAutomatic = automatic
+        if automatic, let r { showSpeech(r,recordShown:recordShown); return }
+        active = r; mode = "detail"; detailWasAutomatic = false
         let list = inbox.pending()
         let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
         let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: inbox.pendingHelpIDs().contains(r?.id ?? ""),
@@ -1239,7 +1353,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let i = list.firstIndex(where: { $0.id == active?.id }) ?? -1
         show(list[(i+1) % list.count], automatic: false)
     }
-    func dismiss() { presentation = UUID(); card?.orderOut(nil); card = nil; active = nil; mode = "closed" }
+    func dismiss() { presentation = UUID(); card?.orderOut(nil); card = nil; active = nil; mode = "closed"; badge?.speaking = false }
     func complete() { if let r = active { inbox.complete(r.id) }; badge.count = inbox.pending().count; openDashboard() }
     func snooze(_ seconds: TimeInterval) { if let r = active { inbox.snooze(r.id, seconds: seconds) }; badge.count = inbox.pending().count; openDashboard() }
     func requestHelp() {
@@ -1271,6 +1385,11 @@ func renderSampleViews(to folder: URL) throws {
     let later = Reminder(id: "manual:sample-2", title: "确认明天的会议安排", body: "打开日程，检查时间和地点。", category: "日程", source: "local:manual")
     let mail = Reminder(id: "sample-3", title: "有一封邮件需要回复", body: "可以先请助手拟一份回复，再决定是否发送。", category: "邮件")
     let blank: () -> Void = {}
+    try write(HStack(spacing:4) {
+        SpeechBubble(text:"昨天的性格测试，你做了吗？",tail:.right,anchor:38,width:254,height:76,open:blank)
+        CompanionOrb(speaking:true)
+    }.padding(6).environment(\.colorScheme,.dark),named:"speech.png")
+    try write(CompanionOrb().padding(6).environment(\.colorScheme,.dark),named:"orb.png")
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
         openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "card.png")
     try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
@@ -1321,6 +1440,15 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    let simulationArea = NSRect(x: 0,y: 0,width: 1440,height: 900)
+    let speechOnLeft = PanelPlacement.speech(near:NSRect(x:1380,y:100,width:48,height:48),width:254,height:76,area:simulationArea)
+    precondition(speechOnLeft.tail == .right && simulationArea.contains(speechOnLeft.rect) && speechOnLeft.rect.maxX < 1380)
+    let speechOnRight = PanelPlacement.speech(near:NSRect(x:10,y:100,width:48,height:48),width:254,height:76,area:simulationArea)
+    precondition(speechOnRight.tail == .left && simulationArea.contains(speechOnRight.rect))
+    let speechNarrow = PanelPlacement.speech(near:NSRect(x:130,y:5,width:48,height:48),width:254,height:76,area:NSRect(x:0,y:0,width:300,height:600))
+    precondition(speechNarrow.tail == .bottom && speechNarrow.rect.minY >= 53)
+    let compact = Reminder(id:"x",title:"  Example\n reminder   ",body:"Body")
+    precondition(compact.speechText == "Example reminder")
     let left = NSRect(x: -1440, y: 0, width: 1440, height: 800)
     let right = NSRect(x: 0, y: 0, width: 1200, height: 700)
     precondition(PanelPlacement.closest(NSPoint(x: -500, y: 100), areas: [left,right]) == left)

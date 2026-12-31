@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0 — Quiet desktop companion
+- In response to real user feedback, normal mode is now a 48-point floating robot face with no counter or panel.
+- Automatic reminders show one short sentence inside a small chat bubble pointing toward the orb, without activating or opening the full inbox. The default duration is 15 seconds; choose 10/15/30 seconds.
+- Click the speech to expand that reminder, click the orb to open the inbox. The detailed panel and settings remain available only on demand.
+- Added non-task-changing speech preview, left/right/vertical placement regression tests, and generated native-view previews. Existing local task and feed data are unaffected.
+
 ## 0.12.0 — Iteration 10/10: Integrated release candidate QA
 - Legacy feed compatibility, linear-time assistance refresh, robust request parsing, scrollable detail, reserved local namespace, secure install and macOS 13 deployment target; full model/adapter and native smoke tests before release.
 
