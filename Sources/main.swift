@@ -34,6 +34,39 @@ struct HelpRequest: Codable {
     let source: String?
     let createdAt: Date
 }
+struct NotificationPreferences: Equatable {
+    var interval: Int = 30
+    var activeStart: Int = 8
+    var activeEnd: Int = 22
+    var popupSeconds: Int = 70
+    var automatic: Bool = true
+    static let intervals = [15, 30, 60, 120]
+    static let durations = [30, 70, 120]
+    static func allowed(hour: Int, start: Int, end: Int) -> Bool {
+        if start == end { return true }
+        return start < end ? hour >= start && hour < end : hour >= start || hour < end
+    }
+    static func load(_ defaults: UserDefaults = .standard) -> NotificationPreferences {
+        let interval = Int(defaults.double(forKey: "popupInterval") / 60)
+        let start = defaults.object(forKey: "activeStart") as? Int ?? 8
+        let end = defaults.object(forKey: "activeEnd") as? Int ?? 22
+        let duration = defaults.object(forKey: "popupSeconds") as? Int ?? 70
+        return NotificationPreferences(interval: intervals.contains(interval) ? interval : 30,
+            activeStart: (0...23).contains(start) ? start : 8, activeEnd: (0...23).contains(end) ? end : 22,
+            popupSeconds: durations.contains(duration) ? duration : 70,
+            automatic: defaults.object(forKey: "automaticPopups") as? Bool ?? true)
+    }
+    func save(_ defaults: UserDefaults = .standard) {
+        defaults.set(interval * 60, forKey: "popupInterval")
+        defaults.set(activeStart, forKey: "activeStart"); defaults.set(activeEnd, forKey: "activeEnd")
+        defaults.set(popupSeconds, forKey: "popupSeconds"); defaults.set(automatic, forKey: "automaticPopups")
+    }
+    var windowLabel: String {
+        if !automatic { return "仅手动打开" }
+        if activeStart == activeEnd { return "全天可提醒" }
+        return String(format: "%02d:00–%02d:00", activeStart, activeEnd)
+    }
+}
 struct SyncHeartbeat: Codable, Equatable {
     let checkedAt: Date
     let status: String
@@ -418,6 +451,9 @@ struct InboxDashboard: View {
     var assistance: [String: AssistanceStatus] = [:]
     let syncText: String
     let interval: TimeInterval
+    var windowLabel = "08:00–22:00"
+    var paused = false
+    var openSettings: () -> Void = {}
     var demoMode = false
     @State var query: String = ""
     @State var selectedCategory: String = ""
@@ -444,6 +480,7 @@ struct InboxDashboard: View {
                         .foregroundStyle(ink).padding(.horizontal, 12).padding(.vertical, 9)
                         .background(mint, in: RoundedRectangle(cornerRadius: 10))
                 }.buttonStyle(.plain).accessibilityLabel("新建个人待办")
+                Button(action: openSettings) { Image(systemName: "gearshape").foregroundStyle(muted).padding(7) }.buttonStyle(.plain).accessibilityLabel("提醒设置")
                 Button(action: close) { Image(systemName: "xmark").foregroundStyle(muted).padding(8) }.buttonStyle(.plain)
             }
             HStack(spacing: 9) {
@@ -496,15 +533,16 @@ struct InboxDashboard: View {
                         Button("每 15 分钟") { setInterval(900) }
                         Button("每 30 分钟") { setInterval(1800) }
                         Button("每 60 分钟") { setInterval(3600) }
+                        Button("每 120 分钟") { setInterval(7200) }
                     } label: {
                         Label("每 \(Int(interval / 60)) 分钟", systemImage: "timer")
                     }.menuStyle(.borderlessButton).frame(maxWidth: 150)
                         .foregroundStyle(.white)
                 }
                 Spacer()
-                Button("暂停一小时", action: pause).buttonStyle(.plain).foregroundStyle(mint).font(.system(size: 12, weight: .medium))
+                Button(paused ? "恢复提醒" : "暂停一小时", action: pause).buttonStyle(.plain).foregroundStyle(mint).font(.system(size: 12, weight: .medium))
             }
-            Text(syncText + "  ·  08:00–22:00").foregroundStyle(muted).font(.system(size: 10))
+            Text(syncText + "  ·  " + windowLabel).foregroundStyle(muted).font(.system(size: 10))
         }.padding(24)
             .frame(width: 405, height: 530)
             .onChange(of: query) { _ in searchChanged(query, selectedCategory) }
@@ -542,6 +580,57 @@ struct InboxDashboard: View {
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(surface, in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
+    }
+}
+
+struct SettingsDashboard: View {
+    @State var preferences: NotificationPreferences
+    let paused: Bool
+    var save: (NotificationPreferences) -> Void
+    var pauseFor: (TimeInterval?) -> Void
+    var back: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Button(action: back) { Image(systemName: "chevron.left").foregroundStyle(mint).padding(9) }.buttonStyle(.plain).accessibilityLabel("返回待办")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("提醒设置").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text("让气泡适应你的节奏").font(.system(size: 11)).foregroundStyle(muted)
+                }
+                Spacer()
+            }
+            Toggle("自动弹出提醒", isOn: $preferences.automatic).toggleStyle(.switch).font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 9) {
+                Text("提醒间隔").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                Picker("提醒间隔", selection: $preferences.interval) {
+                    ForEach(NotificationPreferences.intervals, id: \.self) { Text("\($0) 分钟").tag($0) }
+                }.pickerStyle(.segmented).labelsHidden()
+                Text("每日允许弹出的时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                HStack {
+                    Picker("开始", selection: $preferences.activeStart) { ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) } }
+                    Picker("结束", selection: $preferences.activeEnd) { ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) } }
+                }
+                Text(preferences.windowLabel + " · 相同时间表示全天").font(.system(size: 10)).foregroundStyle(muted)
+                Text("自动卡片停留时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
+                Picker("停留时间", selection: $preferences.popupSeconds) {
+                    ForEach(NotificationPreferences.durations, id: \.self) { Text("\($0) 秒").tag($0) }
+                }.pickerStyle(.segmented).labelsHidden()
+            }.padding(14).background(surface, in: RoundedRectangle(cornerRadius: 13))
+            HStack {
+                Text(paused ? "当前已暂停提醒" : "临时暂停").font(.system(size: 12)).foregroundStyle(muted)
+                Spacer()
+                Menu(paused ? "恢复或调整" : "暂停一段时间") {
+                    Button("暂停 1 小时") { pauseFor(3600) }
+                    Button("暂停 4 小时") { pauseFor(14400) }
+                    Button("恢复提醒") { pauseFor(nil) }
+                }.frame(width: 142)
+            }
+            Spacer(minLength: 0)
+            Button("保存设置") { save(preferences) }.buttonStyle(DotButtonStyle(primary: true))
+        }.padding(24).frame(width: 405,height: 470)
+        .background(RoundedRectangle(cornerRadius: 26).fill(ink))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -751,12 +840,16 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var card: BubbleWindow?
     var item: NSStatusItem!
     var active: Reminder?
-    var pausedUntil = Date.distantPast
+    var pausedUntil: Date {
+        get { UserDefaults.standard.object(forKey: "pausedUntil") as? Date ?? .distantPast }
+        set { UserDefaults.standard.set(newValue, forKey: "pausedUntil") }
+    }
+    var preferences = NotificationPreferences.load()
     var timer: Timer?
     var nextPop = Date()
     var interval: TimeInterval {
-        get { let n = UserDefaults.standard.double(forKey: "popupInterval"); return [900,1800,3600].contains(n) ? n : 1800 }
-        set { UserDefaults.standard.set(newValue, forKey: "popupInterval"); nextPop = Date().addingTimeInterval(newValue) }
+        get { TimeInterval(preferences.interval * 60) }
+        set { preferences.interval = Int(newValue / 60); preferences.save(); nextPop = Date().addingTimeInterval(newValue) }
     }
     var dashboardQuery = ""
     var dashboardCategory = ""
@@ -782,6 +875,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "打开全部待办", action: #selector(openDashboard), keyEquivalent: "")
         menu.addItem(withTitle: "新建个人待办", action: #selector(createManual), keyEquivalent: "")
+        menu.addItem(withTitle: "提醒设置", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
         menu.addItem(withTitle: "打开 ChatGPT", action: #selector(openChat), keyEquivalent: "")
@@ -799,6 +893,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
         if mode == "editor" { card?.setFrame(position(width: 405, height: 575), display: true) }
         else if mode == "history" { openHistory() }
+        else if mode == "settings" { card?.setFrame(position(width: 405, height: 470), display: true) }
         else if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
     }
     func makePanel(rect: NSRect) -> BubbleWindow {
@@ -825,7 +920,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             else if helpChanged, let r = active, !detailWasAutomatic { show(r, automatic: false) }
         }
         let hour = Calendar.current.component(.hour, from: Date())
-        guard Date() >= pausedUntil, hour >= 8, hour < 22, Date() >= nextPop, card == nil else { return }
+        guard preferences.automatic, Date() >= pausedUntil, NotificationPreferences.allowed(hour: hour, start: preferences.activeStart, end: preferences.activeEnd), Date() >= nextPop, card == nil else { return }
         if let r = inbox.next() { show(r, automatic: true); nextPop = Date().addingTimeInterval(interval) }
     }
     func syncText() -> String {
@@ -859,7 +954,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             w.alphaValue = 1; w.orderFrontRegardless()
         }
         if automatic {
-            DispatchQueue.main.asyncAfter(deadline: .now()+70) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now()+Double(preferences.popupSeconds)) { [weak self] in
                 if self?.presentation == epoch { self?.dismiss() }
             }
         }
@@ -885,14 +980,28 @@ final class DotApp: NSObject, NSApplicationDelegate {
         if !(ready + deferred).contains(where: { $0.category == dashboardCategory }) { dashboardCategory = "" }
         let count = inbox.history().count
         let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, assistance: lastHelp, syncText: syncText(), interval: interval,
+            windowLabel: preferences.windowLabel, paused: pausedUntil > Date(),
+            openSettings: { [weak self] in self?.openSettings() },
             query: dashboardQuery, selectedCategory: dashboardCategory,
             searchChanged: { [weak self] query, cat in self?.dashboardQuery = query; self?.dashboardCategory = cat },
             create: { [weak self] in self?.openEditor(nil) },
             openHistory: { [weak self] in self?.openHistory() },
             select: { [weak self] r in self?.show(r, automatic: false) },
             setInterval: { [weak self] seconds in self?.interval = seconds; self?.openDashboard() },
-            pause: { [weak self] in self?.pause() }, close: { [weak self] in self?.dismiss() })
+            pause: { [weak self] in
+                guard let self else { return }
+                if self.pausedUntil > Date() { self.pausedUntil = .distantPast; self.openDashboard() }
+                else { self.pause() }
+            }, close: { [weak self] in self?.dismiss() })
         render(view, width: 405, height: 530, automatic: false)
+    }
+    @objc func openSettings() {
+        active = nil; mode = "settings"
+        let view = SettingsDashboard(preferences: preferences, paused: pausedUntil > Date(),
+            save: { [weak self] p in self?.preferences = p; p.save(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
+            pauseFor: { [weak self] seconds in self?.pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantPast; self?.openSettings() },
+            back: { [weak self] in self?.openDashboard() })
+        render(view, width: 405, height: 470, automatic: false)
     }
     func openHistory() {
         active = nil; mode = "history"
@@ -1000,6 +1109,13 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    precondition(NotificationPreferences.allowed(hour: 23, start: 22, end: 7))
+    precondition(!NotificationPreferences.allowed(hour: 12, start: 22, end: 7))
+    precondition(NotificationPreferences.allowed(hour: 12, start: 8, end: 8))
+    precondition(!NotificationPreferences.allowed(hour: 22, start: 8, end: 22))
+    let prefs = UserDefaults(suiteName: "dotbubble-test-" + UUID().uuidString)!
+    let custom = NotificationPreferences(interval: 120, activeStart: 10, activeEnd: 23, popupSeconds: 30, automatic: false)
+    custom.save(prefs); precondition(NotificationPreferences.load(prefs) == custom)
     let now = Date()
     let future = try inbox.saveManual(title: "Future", body: "Wait until start", category: "学习", due: now.addingTimeInterval(7200), priority: 2, startsAt: now.addingTimeInterval(3600))
     let high = try inbox.saveManual(title: "High Priority", body: "Searchable", category: "工作", due: nil, priority: 2)

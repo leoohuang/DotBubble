@@ -40,4 +40,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 5. v0.7.0 — Sync health and storage recovery. Displays actual producer check receipt separately from feed modification, flags stale/error states, retains last readable feed and protects corrupted local state; adds atomic record-sync adapter and regression tests.
 
+6. v0.8.0 — Notification controls. Persistent active window including overnight schedules, automatic-popup toggle, 15–120 minute frequency, card duration and persisted temporary pause; tested window boundaries and preferences.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

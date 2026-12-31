@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.0 — Iteration 6/10: Notification controls
+- Persistent active window including overnight schedules, automatic-popup toggle, 15–120 minute frequency, card duration and persisted temporary pause; tested window boundaries and preferences.
+
 ## 0.7.0 — Iteration 5/10: Sync health and storage recovery
 - Displays actual producer check receipt separately from feed modification, flags stale/error states, retains last readable feed and protects corrupted local state; adds atomic record-sync adapter and regression tests.
 
