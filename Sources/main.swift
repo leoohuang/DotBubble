@@ -31,10 +31,25 @@ struct HelpRequest: Codable {
     let source: String?
     let createdAt: Date
 }
+struct HistoryEntry: Codable, Equatable, Identifiable {
+    var reminder: Reminder
+    var completedAt: Date?
+    var id: String { reminder.id }
+}
 struct LocalState: Codable {
     var completed: Set<String> = []
     var snoozed: [String: Date] = [:]
     var lastShown: [String: Date] = [:]
+    var history: [HistoryEntry] = []
+    enum CodingKeys: String, CodingKey { case completed, snoozed, lastShown, history }
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        completed = try c.decodeIfPresent(Set<String>.self, forKey: .completed) ?? []
+        snoozed = try c.decodeIfPresent([String: Date].self, forKey: .snoozed) ?? [:]
+        lastShown = try c.decodeIfPresent([String: Date].self, forKey: .lastShown) ?? [:]
+        history = try c.decodeIfPresent([HistoryEntry].self, forKey: .history) ?? []
+    }
 }
 enum AppPaths {
     static var base: URL {
@@ -69,6 +84,10 @@ final class Inbox {
         do { try AppPaths.prepare() } catch { NSLog("Cannot prepare app storage: %@", error.localizedDescription) }
         if let data = try? Data(contentsOf: AppPaths.state), let decoded = try? decoder.decode(LocalState.self, from: data) { state = decoded }
         reload()
+        // Migrate completed IDs from versions before history when the source item is still present.
+        let known = Set(state.history.map(\.id))
+        let missing = reminders.filter { state.completed.contains($0.id) && !known.contains($0.id) }
+        if !missing.isEmpty { state.history.append(contentsOf: missing.map { HistoryEntry(reminder: $0, completedAt: nil) }); save() }
     }
     func reload() {
         if let data = try? Data(contentsOf: AppPaths.feed),
@@ -136,7 +155,7 @@ final class Inbox {
         guard manualReminders.contains(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
         guard !pendingHelpIDs().contains(id) else { throw NSError(domain: "DotBubble", code: 1, userInfo: [NSLocalizedDescriptionKey: "这条待办正在等待协助，处理后再删除。"]) }
         try writeManual(manualReminders.filter { $0.id != id })
-        state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id); save()
+        state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id); state.history.removeAll { $0.id == id }; save()
     }
     func pending(now: Date = Date()) -> [Reminder] {
         reminders.filter { !state.completed.contains($0.id) && (state.snoozed[$0.id] ?? .distantPast) <= now && ($0.startsAt ?? .distantPast) <= now }
@@ -159,7 +178,22 @@ final class Inbox {
         catch { NSLog("Cannot save reminder status: %@", error.localizedDescription) }
     }
     func shown(_ id: String) { state.lastShown[id] = Date(); save() }
-    func complete(_ id: String) { state.completed.insert(id); state.snoozed.removeValue(forKey: id); save() }
+    func complete(_ id: String) {
+        guard let r = reminders.first(where: { $0.id == id }), !state.completed.contains(id) else { return }
+        state.completed.insert(id); state.snoozed.removeValue(forKey: id)
+        state.history.removeAll { $0.id == id }
+        state.history.insert(HistoryEntry(reminder: r, completedAt: Date()), at: 0)
+        save()
+    }
+    func restore(_ id: String) {
+        guard reminders.contains(where: { $0.id == id }) else { return }
+        state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id)
+        state.history.removeAll { $0.id == id }; save()
+    }
+    func history() -> [HistoryEntry] {
+        state.history.filter { state.completed.contains($0.id) }
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+    }
     func snooze(_ id: String, seconds: TimeInterval = 1800) { state.snoozed[id] = Date().addingTimeInterval(seconds); save() }
     func pendingHelpIDs() -> Set<String> {
         let files = (try? FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)) ?? []
@@ -333,6 +367,7 @@ struct InboxDashboard: View {
     private var filteredReady: [Reminder] { ready.filter { $0.matches(query, category: selectedCategory) } }
     private var filteredDeferred: [Reminder] { deferred.filter { $0.matches(query, category: selectedCategory) } }
     var create: () -> Void = {}
+    var openHistory: () -> Void = {}
     var select: (Reminder) -> Void
     var setInterval: (TimeInterval) -> Void
     var pause: () -> Void
@@ -355,7 +390,9 @@ struct InboxDashboard: View {
             HStack(spacing: 9) {
                 stat("待处理", count: ready.count, icon: "tray.full", tint: mint)
                 stat("稍后", count: deferred.count, icon: "clock", tint: .orange)
-                stat("已处理", count: completedCount, icon: "checkmark.circle", tint: muted)
+                Button(action: openHistory) {
+                    stat("已处理  ·  查看", count: completedCount, icon: "checkmark.circle", tint: muted)
+                }.buttonStyle(.plain).accessibilityLabel("已处理历史")
             }
             HStack(spacing: 8) {
                 HStack(spacing: 7) {
@@ -444,6 +481,53 @@ struct InboxDashboard: View {
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(surface, in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
+    }
+}
+
+struct HistoryDashboard: View {
+    let entries: [HistoryEntry]
+    let available: Set<String>
+    var back: () -> Void
+    var restore: (String) -> Void
+    @State private var query = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(mint).padding(10) }.buttonStyle(.plain).accessibilityLabel("返回待办")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("已处理历史").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text("恢复误标的事项 · 保留处理记录").font(.system(size: 11)).foregroundStyle(muted)
+                }
+                Spacer()
+                Text("\(entries.count)").font(.system(size: 20, weight: .bold)).foregroundStyle(mint)
+            }
+            TextField("搜索历史", text: $query).textFieldStyle(.plain).padding(11).background(surface, in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white)
+            ScrollView {
+                VStack(spacing: 9) {
+                    if entries.filter({ $0.reminder.matches(query, category: "") }).isEmpty {
+                        Text("暂无匹配的已处理事项。").foregroundStyle(muted).padding(18)
+                    }
+                    ForEach(entries.filter { $0.reminder.matches(query, category: "") }) { entry in
+                        HStack(alignment: .center, spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(mint.opacity(0.7))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.reminder.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                                Text(entry.completedAt?.formatted(.dateTime.month().day().hour().minute()) ?? "旧版记录 · 时间未知").font(.system(size: 10)).foregroundStyle(muted)
+                            }
+                            Spacer()
+                            if available.contains(entry.id) {
+                                Button { restore(entry.id) } label: { Label("恢复", systemImage: "arrow.uturn.backward").font(.system(size: 11, weight: .semibold)).foregroundStyle(mint) }.buttonStyle(.plain)
+                                    .accessibilityLabel("恢复 " + entry.reminder.title)
+                            } else { Text("来源已移除").font(.system(size: 10)).foregroundStyle(muted) }
+                        }.padding(12).background(surface, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            Text("已处理只代表本地标记，并非外部提交完成。").font(.system(size: 11)).foregroundStyle(muted)
+        }.padding(24).frame(width: 405, height: 493)
+          .background(RoundedRectangle(cornerRadius: 26).fill(ink))
+          .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
+          .preferredColorScheme(.dark)
     }
 }
 
@@ -650,6 +734,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
         if mode == "editor" { card?.setFrame(position(width: 405, height: 575), display: true) }
+        else if mode == "history" { openHistory() }
         else if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
     }
     func makePanel(rect: NSRect) -> BubbleWindow {
@@ -729,15 +814,23 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let ready = inbox.pending()
         let deferred = inbox.deferred()
         if !(ready + deferred).contains(where: { $0.category == dashboardCategory }) { dashboardCategory = "" }
-        let count = inbox.reminders.filter { inbox.state.completed.contains($0.id) }.count
+        let count = inbox.history().count
         let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, syncText: syncText(), interval: interval,
             query: dashboardQuery, selectedCategory: dashboardCategory,
             searchChanged: { [weak self] query, cat in self?.dashboardQuery = query; self?.dashboardCategory = cat },
             create: { [weak self] in self?.openEditor(nil) },
+            openHistory: { [weak self] in self?.openHistory() },
             select: { [weak self] r in self?.show(r, automatic: false) },
             setInterval: { [weak self] seconds in self?.interval = seconds; self?.openDashboard() },
             pause: { [weak self] in self?.pause() }, close: { [weak self] in self?.dismiss() })
         render(view, width: 405, height: 530, automatic: false)
+    }
+    func openHistory() {
+        active = nil; mode = "history"
+        let view = HistoryDashboard(entries: inbox.history(), available: Set(inbox.reminders.map(\.id)),
+            back: { [weak self] in self?.openDashboard() },
+            restore: { [weak self] id in self?.inbox.restore(id); self?.badge.count = self?.inbox.pending().count ?? 0; self?.openDashboard() })
+        render(view, width: 405, height: 493, automatic: false)
     }
     @objc func createManual() { openEditor(nil) }
     func openEditor(_ existing: Reminder?) {
@@ -840,6 +933,10 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(inbox.deferred(now: now).contains { $0.id == future.id })
     precondition(inbox.pending(now: now.addingTimeInterval(3601)).contains { $0.id == future.id })
     precondition(high.matches("searchable", category: "工作") && !high.matches("searchable", category: "学习"))
+    inbox.complete(high.id); precondition(inbox.history().first?.id == high.id)
+    let reopened = Inbox(); precondition(reopened.history().first?.id == high.id && !reopened.pending().contains { $0.id == high.id })
+    reopened.restore(high.id); precondition(reopened.history().isEmpty == false || !reopened.state.completed.contains(high.id))
+    precondition(reopened.pending().contains { $0.id == high.id } && !reopened.history().contains { $0.id == high.id })
     // Invalid manual data is surfaced, not silently replaced.
     try Data("invalid-json".utf8).write(to: AppPaths.manual)
     do {

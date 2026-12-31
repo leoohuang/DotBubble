@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.0 — Iteration 3/10: Completion history and undo
+- History retains completed snapshots after source removal, migrates existing completion IDs, and restores active-source tasks from a searchable native history panel; verified model persistence and undo.
+
 ## 0.4.0 — Iteration 2/10: Priorities, search and scheduling
 - Added searchable category filter, overdue/high-priority ordering, optional delayed reminder start, and compatible feed validation; model and adapter regression tests.
 
