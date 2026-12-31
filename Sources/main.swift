@@ -297,6 +297,29 @@ final class Inbox {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 }
+enum PanelPlacement {
+    static func closest(_ point: NSPoint, areas: [NSRect]) -> NSRect {
+        let fallback = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        func distance(_ rect: NSRect) -> CGFloat {
+            let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+            let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+            return dx*dx + dy*dy
+        }
+        return areas.min { distance($0) < distance($1) } ?? fallback
+    }
+    static func clamp(_ rect: NSRect, to area: NSRect, margin: CGFloat = 0) -> NSRect {
+        let w = min(rect.width, max(1, area.width - 2*margin))
+        let h = min(rect.height, max(1, area.height - 2*margin))
+        return NSRect(x: min(max(rect.minX, area.minX + margin), area.maxX - w - margin),
+                      y: min(max(rect.minY, area.minY + margin), area.maxY - h - margin), width: w, height: h)
+    }
+    static func card(near orb: NSRect, width: CGFloat, height: CGFloat, area: NSRect) -> NSRect {
+        let w = min(width, max(1, area.width-24)), h = min(height, max(1, area.height-24))
+        let above = orb.maxY+12
+        let y = above+h <= area.maxY-12 ? above : orb.minY-h-12
+        return clamp(NSRect(x: orb.maxX-w, y: y, width: w, height: h), to: area, margin: 12)
+    }
+}
 final class BubbleWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -846,7 +869,11 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     var preferences = NotificationPreferences.load()
     var timer: Timer?
-    var nextPop = Date()
+    var nextPop: Date {
+        get { UserDefaults.standard.object(forKey: "nextPop") as? Date ?? .distantPast }
+        set { UserDefaults.standard.set(newValue, forKey: "nextPop") }
+    }
+    var panelSize = NSSize(width: 405, height: 530)
     var interval: TimeInterval {
         get { TimeInterval(preferences.interval * 60) }
         set { preferences.interval = Int(newValue / 60); preferences.save(); nextPop = Date().addingTimeInterval(newValue) }
@@ -864,7 +891,9 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-78
         let y = UserDefaults.standard.object(forKey: "orbY") as? Double ?? area.minY+94
-        orb = makePanel(rect: NSRect(x: min(max(x, area.minX), area.maxX-64), y: min(max(y, area.minY), area.maxY-64), width: 64, height: 64))
+        let desired = NSRect(x: x, y: y, width: 64, height: 64)
+        let chosen = PanelPlacement.closest(NSPoint(x: desired.midX, y: desired.midY), areas: NSScreen.screens.map(\.visibleFrame))
+        orb = makePanel(rect: PanelPlacement.clamp(desired, to: chosen))
         badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
         badge.onClick = { [weak self] in self?.toggle() }
         badge.onDragEnd = { [weak self] in self?.savePosition() }
@@ -883,18 +912,32 @@ final class DotApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "退出 DotBubble", action: #selector(quit), keyEquivalent: "q")
         for menuItem in menu.items { menuItem.target = self }
         item.menu = menu
-        refresh()
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
+        refresh()
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wakeFromSleep), name: NSWorkspace.didWakeNotification, object: nil)
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(timer!, forMode: .common)
     }
     func savePosition() {
+        guard orb != nil else { return }
+        let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX, y: orb.frame.midY), areas: NSScreen.screens.map(\.visibleFrame))
+        orb.setFrame(PanelPlacement.clamp(orb.frame, to: area), display: true)
         UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
-        if mode == "editor" { card?.setFrame(position(width: 405, height: 575), display: true) }
-        else if mode == "history" { openHistory() }
-        else if mode == "settings" { card?.setFrame(position(width: 405, height: 470), display: true) }
-        else if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
+        card?.setFrame(position(width: panelSize.width, height: panelSize.height), display: true)
+    }
+    @objc func screenChanged() { savePosition() }
+    @objc func wakeFromSleep() {
+        // Resume calmly; never replay a backlog of missed notifications.
+        nextPop = max(nextPop, Date().addingTimeInterval(30))
+        savePosition()
+        refresh()
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
     func makePanel(rect: NSRect) -> BubbleWindow {
         let w = BubbleWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -931,20 +974,22 @@ final class DotApp: NSObject, NSApplicationDelegate {
         if card != nil { dismiss() } else { openDashboard() }
     }
     func position(width: CGFloat, height: CGFloat) -> NSRect {
-        let area = orb.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let x = min(max(area.minX+12, orb.frame.maxX-width), area.maxX-width-12)
-        let above = orb.frame.maxY+12
-        let y = above+height <= area.maxY ? above : max(area.minY+12, orb.frame.minY-height-12)
-        return NSRect(x: x, y: y, width: width, height: height)
+        let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX, y: orb.frame.midY), areas: NSScreen.screens.map(\.visibleFrame))
+        return PanelPlacement.card(near: orb.frame, width: width, height: height, area: area)
     }
     func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, automatic: Bool) {
         let fresh = card == nil
-        let w = card ?? makePanel(rect: position(width: width, height: height))
+        panelSize = NSSize(width: width, height: height)
+        let rect = position(width: width, height: height)
+        let w = card ?? makePanel(rect: rect)
         let epoch = UUID()
         presentation = epoch
-        let host = NSHostingView(rootView: view)
-        host.frame = NSRect(x: 0,y: 0,width: width,height: height)
-        w.setFrame(position(width: width, height: height), display: false)
+        // Scroll oversized content on a small display without clipping action buttons.
+        let root = AnyView(ScrollView([.vertical, .horizontal], showsIndicators: rect.width < width || rect.height < height) { view })
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0,y: 0,width: rect.width,height: rect.height)
+        host.autoresizingMask = [.width, .height]
+        w.setFrame(rect, display: false)
         w.contentView = host
         card = w
         if fresh {
@@ -1109,6 +1154,13 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    let left = NSRect(x: -1440, y: 0, width: 1440, height: 800)
+    let right = NSRect(x: 0, y: 0, width: 1200, height: 700)
+    precondition(PanelPlacement.closest(NSPoint(x: -500, y: 100), areas: [left,right]) == left)
+    let small = NSRect(x: -350, y: 0, width: 350, height: 300)
+    let safe = PanelPlacement.card(near: NSRect(x: -30, y: 40, width: 64, height: 64), width: 405, height: 575, area: small)
+    precondition(small.contains(safe) && safe.height <= small.height-24)
+    precondition(right.contains(PanelPlacement.clamp(NSRect(x: 2000, y: -100, width: 64, height: 64), to: right)))
     precondition(NotificationPreferences.allowed(hour: 23, start: 22, end: 7))
     precondition(!NotificationPreferences.allowed(hour: 12, start: 22, end: 7))
     precondition(NotificationPreferences.allowed(hour: 12, start: 8, end: 8))

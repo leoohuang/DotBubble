@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.0 — Iteration 7/10: Display, wake and relaunch resilience
+- Nearest-screen placement handles negative coordinates, small displays and monitor changes; card scrolling on small displays, persisted next-popup time and wake grace window; geometry and boundary tests.
+
 ## 0.8.0 — Iteration 6/10: Notification controls
 - Persistent active window including overnight schedules, automatic-popup toggle, 15–120 minute frequency, card duration and persisted temporary pause; tested window boundaries and preferences.
 

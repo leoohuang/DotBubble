@@ -42,4 +42,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 6. v0.8.0 — Notification controls. Persistent active window including overnight schedules, automatic-popup toggle, 15–120 minute frequency, card duration and persisted temporary pause; tested window boundaries and preferences.
 
+7. v0.9.0 — Display, wake and relaunch resilience. Nearest-screen placement handles negative coordinates, small displays and monitor changes; card scrolling on small displays, persisted next-popup time and wake grace window; geometry and boundary tests.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.
