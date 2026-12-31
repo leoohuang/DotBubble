@@ -1518,6 +1518,10 @@ func renderSampleViews(to folder: URL) throws {
         SpeechBubble(text:"昨天的性格测试，你做了吗？",tail:.right,anchor:38,width:254,height:76,open:blank)
         CompanionOrb(speaking:true)
     }.padding(6).environment(\.colorScheme,.dark),named:"speech.png")
+    try write(HStack(spacing:4) {
+        SpeechBubble(text:"Did you finish today's study plan?",tail:.right,anchor:38,width:254,height:76,open:blank)
+        CompanionOrb(speaking:true)
+    }.padding(6).environment(\.colorScheme,.dark),named:"speech-en.png")
     try write(CompanionOrb().padding(6).environment(\.colorScheme,.dark),named:"orb.png")
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
         openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "card.png")

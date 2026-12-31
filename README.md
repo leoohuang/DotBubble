@@ -1,113 +1,186 @@
 <div align="center">
-
-# DotBubble
-
-**A lightweight, native macOS desktop companion for the things that actually need your attention.**
-
-[![Version](https://img.shields.io/badge/version-0.14.0-8DF0C0?style=flat-square)](CHANGELOG.md)
-[![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
-[![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
-
-<img src="docs/orb.png" alt="Small idle companion orb" width="60">
-<img src="docs/speech.png" alt="Companion speaking one short sentence" width="320">
-<br>
-<img src="docs/card.png" alt="Expanded reminder detail, opened on demand" width="370">
-<img src="docs/inbox.png" alt="DotBubble dark inbox using fictional data" width="370">
-<img src="docs/inbox-light.png" alt="DotBubble light inbox using fictional data" width="370">
-
+  <img src="docs/readme/hero.png" alt="DotBubble — a little company for your desktop. A tiny green robot presents a short speech bubble over an illustrative desktop." width="100%">
+  <br><br>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.14.0-8DF0C0?style=flat-square&labelColor=26372F" alt="Version v0.14.0"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/macOS-13+-242B28?style=flat-square&logo=apple&logoColor=white" alt="macOS 13 or later"></a>
+  <a href="#built-for-macos"><img src="https://img.shields.io/badge/Swift-native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Native Swift"></a>
+  <a href="#privacy"><img src="https://img.shields.io/badge/data-local%20first-2F8063?style=flat-square" alt="Local-first data"></a>
+  <br><br>
+  <b><a href="#quick-start">Install</a> · <a href="#the-experience">See it in action</a> · <a href="#connect-an-assistant">Connect an assistant</a> · <a href="README.zh-CN.md">简体中文</a></b>
 </div>
 
-DotBubble lives in a tiny draggable 48-point companion orb. During everyday computer use, it occasionally speaks one short sentence in a small chat bubble that disappears automatically. Click the orb for the complete inbox or the speech for a detailed reminder. Your pending, snoozed and handled items stay hidden until you need them. The face sometimes blinks, glances or bobs gently in place, and the companion occasionally says a lighthearted line without pretending that it is an actual task. Both idle motion and chatter can be turned off in settings. Real reminders take priority and rotate among unattended tasks; marking complete or snoozing an item suppresses it. Chatter uses a small shuffled local phrase list, not live AI or a network API. A minimum 40-second gap prevents overlapping bubbles. It is an independent early-stage project, not an official ChatGPT plugin.
+<br>
 
-## Features in the current release candidate
+# Meet DotBubble
 
-- Create, edit and delete personal tasks, assign low/normal/high priority and a deadline, optionally delay the start of reminders.
-- Search title, notes and categories; browse pending, deferred and completed tasks. Restore a completed task while its source is still available.
-- Request assistant help, view pending/acknowledged status, and request again after a confirmed response.
-- Configure 1–120 minute intervals, active hours (including overnight), popup duration, temporary pause, automatic popups and dark/light/system appearance.
-- Native desktop orb and menu bar, display-aware placement, persisted cooldown and wake grace period, reduced-motion and accessible controls.
-- On-demand welcome guide, independent local storage and safe install/upgrade/uninstall. Optional macOS login item is not enabled by default.
+Most reminders demand that you stop what you're doing. DotBubble is a tiny, expressive macOS companion that lives in a draggable 48-point orb. It occasionally says one short sentence, then slips quietly back into the background. When you need the details, they're a click away.
 
-## Why DotBubble?
+It brings together personal tasks and reminders from an optional external assistant, without opening a permanent productivity dashboard.
 
-- **One small signal, not another wall of notifications.** Open a reminder, see why it matters, act or snooze.
-- **An inbox that stays out of the way.** Browse pending and deferred items without switching to another full-size app.
-- **Local by default.** No network requests, telemetry, stored API keys, or automatic outgoing email in the desktop app.
-- **Agent-friendly.** A stable, simple JSON feed and a local help-request queue let a companion assistant or script supply reminders and process user requests.
+> **Current release:** v0.14.0 is a usable development preview. The desktop interface currently uses Chinese labels. DotBubble is an independent project, not an official ChatGPT plugin.
+
+## The experience
+
+<div align="center">
+  <img src="docs/readme/desktop-demo.gif" width="900" alt="Illustrative desktop demonstration: idle orb, a short reminder appears, then clicking opens a detailed card.">
+  <br>
+  <sub>Illustrative loop created from the app's native, fictional preview UI. <a href="docs/readme/desktop-demo-still.png">View still image</a>.</sub>
+</div>
+
+<table>
+  <tr>
+    <td width="33%" align="center"><h3>01 · Stay nearby</h3><img src="docs/orb.png" width="80" alt="Idle, smiling companion orb"><p>A quiet little face. Drag it to any comfortable spot on your desktop.</p></td>
+    <td width="33%" align="center"><h3>02 · Say one thing</h3><img src="docs/speech-en.png" width="305" alt="Small speech bubble from the companion"><p>A short, transient chat bubble. Subtle blinks and occasional small talk make it feel alive.</p></td>
+    <td width="33%" align="center"><h3>03 · Expand on demand</h3><img src="docs/card.png" width="205" alt="Detailed reminder card"><p>Click a bubble for details, or the orb for the full inbox. Act, snooze or ask for help.</p></td>
+  </tr>
+</table>
+
+## What it can do
+
+| | Feature | How it helps |
+| :---: | :--- | :--- |
+| 🫧 | **A living desktop companion** | A draggable orb, idle gestures, one-sentence speech and optional local small talk. |
+| ⏱️ | **Reminders on your terms** | 1–120 minute cadence, 10–30 second bubbles, active hours, temporary pause and smart rotation. |
+| ✅ | **Your tasks, organized** | Create, edit and delete personal tasks; start times, deadlines, priority, search, categories and snooze. |
+| ↩️ | **History and restore** | Review completed items and undo an accidental completion when its source is still available. |
+| ✨ | **Ask an assistant** | Queue an explicit help request and see pending or acknowledged status when a connected producer responds. |
+| 🎨 | **Native and adaptable** | Dark, light or system appearance; accessible controls, reduced motion and display-aware placement. |
+| 🔒 | **Local-first by design** | Separate private task files and sync state, atomic writes and no built-in telemetry or network dependency. |
+
+### A full inbox, hidden until you need it
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><img src="docs/inbox.png" width="300" alt="DotBubble dark inbox with pending, deferred and completed counts, search and categories"><br><b>Dark</b></td>
+    <td align="center"><img src="docs/inbox-light.png" width="300" alt="DotBubble light inbox with the same functionality"><br><b>Light</b></td>
+  </tr>
+</table>
+<sub>Real SwiftUI views with fictional demonstration data.</sub>
+</div>
 
 ## Quick start
 
-Requirements: macOS 13 or later, Apple Swift toolchain (Xcode or Command Line Tools), Python 3 for the adapter.
+**Requires:** macOS 13+, Xcode or the Xcode Command Line Tools (including Swift). Python 3 is needed only for the optional feed adapter and its tests.
 
-```sh
+Build and install locally:
+
+```bash
 git clone https://github.com/leoohuang/DotBubble.git
 cd DotBubble
 ./scripts/build.sh
-python3 tests/test_feed.py
 ./scripts/install.sh
 ```
 
-The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, the installer places the built app in your Applications directory, keeps previous versions in a local backup folder and preserves runtime files. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to open or hide the inbox; when a speech bubble is visible, clicking the orb opens the inbox, while clicking its text opens just that reminder. Drag the orb to reposition (position persists). Choose a 1-, 3-, 5-, 10-, 15-, 30-, 60- or 120-minute cadence (new default: 3 minutes) and a 10-, 15- or 30-second speech bubble. The default speech duration is 15 seconds; old 70/120-second card settings migrate to 15. Use the menu item **预览一句话提醒** to preview a harmless example without marking a real item as shown. The default automatic popup window is 08:00–22:00 local time. The settings panel allows you to manage a login item; macOS may require approval or a differently signed app, and nothing is enabled automatically. To remove the app, first disable the login item, then use `./scripts/uninstall.sh`; it moves the app to Trash and leaves private task data and preferences intact.
+The installer puts the app in `~/Applications/DotBubble.app` and launches it. No API key, account or paid service is required for local reminders and small talk.
 
-### Personal reminders
+> This is a local, ad-hoc-signed build, not a notarized download. The repository does not yet ship a signed public installer.
 
-Click **新建** (New) in the inbox or **新建个人待办** in the menu bar. Enter a title, optional notes, a category and optional planned date/time, then save. A personal reminder has a pencil button in its detail card for editing. Deletion requires a second click and is blocked while an associated help request remains pending. Your local reminders join the inbox and use the same snooze and completion actions as producer-supplied items. Priority and overdue deadlines determine ordering. A delayed start prevents automatic reminders until that time; a deadline does not guarantee an exact alarm, since the popup cadence and active hours still apply.
+| Interaction | What to do |
+| :--- | :--- |
+| Move the orb | Press and drag the little robot. Its position persists. |
+| Open your inbox | Click the idle orb; click again to hide it. |
+| Read a reminder | Click the speech bubble before it disappears. |
+| Create a task | Choose **新建** (New) in the inbox or from the menu bar. |
+| Configure the companion | Open **提醒设置** (Reminder Settings) to choose the cadence, appearance and idle behavior. |
+| Preview a bubble | Select **预览一句话提醒** in the menu bar. It does not mark a real task as shown. |
+| Start on login | Optional; choose the login item in settings if supported. Nothing is enabled automatically. |
 
-Manual reminders use a separate private, atomically written `manual-reminders.json` file. Replacing the producer feed never removes personal tasks. An unreadable manual file is preserved rather than silently overwritten. Local task IDs use the reserved `manual:` prefix; producers should use a different namespace. The file stays local unless you explicitly request help or choose to share it.
+Default behavior: reminders eligible every **3 minutes**, a **15-second** speech bubble, and active hours **08:00–22:00** local time. Real reminders take priority over automatically selected lighthearted phrases. Existing settings are preserved when upgrading.
 
-## Connect a reminder producer
+To update:
 
-An external assistant or script writes a UTF-8 JSON array using the adapter. The app reloads the feed every 15 seconds without restart.
+```bash
+git pull
+./scripts/build.sh
+./scripts/install.sh
+```
 
-```sh
+To remove the app, disable the optional login item first, then run `./scripts/uninstall.sh`. The app bundle is moved to Trash; your local reminders and preferences are preserved.
+
+## Connect an assistant
+
+DotBubble stands on its own as a personal task companion. An optional external producer can provide real tasks, calendar events, inbox items or other reminders through a small local JSON feed. The producer owns access to those services; DotBubble itself does not read email or call an AI API.
+
+```mermaid
+flowchart LR
+    A["Authorized producer"] -->|"Local JSON feed"| B["DotBubble"]
+    B --> C["Speech bubble + inbox"]
+    C -->|"User clicks Help"| D["Local request queue"]
+    D -->|"Verified response + acknowledgement"| A
+    B <--> E["Private task and reminder state"]
+```
+
+A quick, fictional example:
+
+```bash
 python3 scripts/feed.py replace <<'JSON'
 [
   {
     "id": "sample-task",
-    "category": "Task",
-    "title": "Did you finish the practice test?",
+    "category": "Study",
+    "title": "Did you finish your practice?",
     "body": "Take 20 minutes to finish it, or ask your assistant for help.",
-    "due": "2027-01-05T12:00:00Z",
-    "source": "task:sample"
+    "priority": 2
   }
 ]
 JSON
 ```
 
-Use stable IDs to preserve completion and snooze across refreshes. `due` is optional and sorts pending reminders by urgency; `startsAt` optionally delays eligibility, and `priority` is an optional integer (0 low, 1 normal, 2 high). Use UTC timestamps. Producer IDs must not start with the reserved `manual:` prefix. Categories, source references and titles are plain text. The adapter rejects duplicate IDs and writes atomically.
+The desktop app picks up the feed on its next local check. Use stable IDs to preserve completion and snooze across refreshes.
 
-| Command | Purpose |
-| --- | --- |
-| `python3 scripts/feed.py show` | Read current feed, local status and manual reminders (private; do not commit) |
-| `python3 scripts/feed.py record-sync ok\|error` | Record a successful or failed producer check, even when no data changes |
-| `python3 scripts/feed.py pending-requests` | Read explicit local help requests |
-| `python3 scripts/feed.py ack <UUID>` | Acknowledge a request after verified handling |
+**[Read the complete integration guide →](docs/INTEGRATION.md)** for the JSON schema, sync receipts and safe request acknowledgement.
 
-When a user taps **协助**, the app records a local help request. The companion agent must be connected and polling the queue. The app itself does not send an email, perform the task, or directly invoke ChatGPT. Repeated clicks do not create duplicate pending requests. After the producer has actually sent a response, acknowledge the request; this updates the card to show that a response was provided. The app does not directly invoke an AI API, read email, or imply that an external action has happened. A producer check writes a heartbeat so the UI distinguishes stale data from actual checks.
+## Privacy
 
-## How it works
+- Runtime data lives outside the repository in `~/Library/Application Support/DotBubble/`.
+- Manual reminders have a separate private file, so external sync cannot overwrite them.
+- No network calls, telemetry, stored API key or automatic outgoing email in the desktop app.
+- Clicking Help creates a local request. An authorized external assistant must actually handle it before acknowledging it.
+- Small talk uses a shuffled local phrase list, not a live generative model.
 
-```mermaid
-flowchart LR
-  A[Authorized assistant or task producer] -->|local JSON feed| B[DotBubble]
-  B --> C[Card and inbox]
-  C -->|explicit Help action| D[Local request queue]
-  D --> A
-  C --> E[Local completion and snooze state]
+**Please never commit** your runtime files, email content, private identifiers, credentials or sensitive screenshots.
+
+## Built for macOS
+
+Native **SwiftUI + AppKit**, with a lightweight Python adapter for external producers. DotBubble uses macOS panels instead of a browser-based runtime.
+
+```text
+Sources/          Native application
+scripts/          Build, install, uninstall, feed adapter
+tests/            Python adapter regression tests
+docs/             Integration guide, visual previews, release QA
 ```
 
-All runtime files live outside the repo in `~/Library/Application Support/DotBubble/`, with restrictive local permissions. Set `DOTBUBBLE_HOME` to an isolated directory for tests. Never place private reminders, mail IDs, credentials or account links in a Git repository. The public previews above use synthetic data rendered directly from the app's SwiftUI views.
+Run the checks:
 
-## Development
-
-```sh
+```bash
 ./scripts/build.sh
 python3 tests/test_feed.py
-.build/DotBubble.app/Contents/MacOS/DotBubble --render-demo "$PWD/docs"
 ```
 
-See [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), and the [release QA record](docs/QA.md). The app cannot guarantee delivery when the computer is asleep, disconnected, or the producer is unavailable; don't use it as an emergency alarm or your only deadline notification.
+Generate the native fictional previews and README illustrations:
 
-## 中文
+```bash
+.build/DotBubble.app/Contents/MacOS/DotBubble --render-demo "$PWD/docs"
+python3 scripts/render-readme.py  # optional Pillow dependency
+```
 
-DotBubble 是独立的 Mac 桌面悬浮提示工具：可拖动、点击查看待办清单、新建与编辑删除个人待办（含分类、备注、计划日期）、选择提醒频率、延后、标记处理或请求助手协助。通知文字与处理状态存在本地。应用本身不读取邮箱、不发送邮件，也不自称 ChatGPT 官方插件。需要外部助手定期同步真实事项并消费协助请求。当前为早期测试版，欢迎提出可复现的问题。
+## Where it's going
+
+DotBubble has already gone through ten principal product iterations, followed by feedback-driven refinements to its companion experience. The next step is real daily-use feedback and stability work, rather than claiming that a preview is a finished product.
+
+- [Product roadmap](ROADMAP.md)
+- [Changelog](CHANGELOG.md)
+- [Release QA and known limits](docs/QA.md)
+- [Report an issue](https://github.com/leoohuang/DotBubble/issues)
+
+DotBubble cannot guarantee an exact-time alert when your computer is sleeping, disconnected or its optional producer is unavailable. Use it as a friendly reminder, not your only alarm for critical deadlines.
+
+<div align="center">
+  <br>
+  <img src="docs/orb.png" width="62" alt="Smiling DotBubble companion">
+  <br>
+  <b>Less interruption. A little more company.</b>
+  <br><sub>Public source, built for everyday desktop life.</sub>
+</div>
