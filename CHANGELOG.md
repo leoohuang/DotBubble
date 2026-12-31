@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1 — Clear help-request feedback
+- Show a prominent queued panel explaining that local help requests wait for the next producer sync, not real-time delivery.
+- Explicit copy-to-chat shortcut and visible copied confirmation; the user controls when and where to send. No automatic chat, external API or false acknowledgement.
+- Larger detail card only while opened on a queued task; normal pet and one-sentence bubbles remain unchanged.
+
 ## 0.15.0 — Custom desktop pets
 - Import a local PNG, JPEG or animated GIF, including transparent stickers, with an immediate native preview.
 - Choose 48/64/80/96 point custom size, switch to the default robot, restore the imported image or remove it. Direct drag and speech behavior remain intact.

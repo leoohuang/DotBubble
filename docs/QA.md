@@ -15,3 +15,6 @@ Speech mode render previews and left/right/vertical placement, title compaction,
 
 ## v0.15.0
 Native image fixture tests validate static PNG and animated GIF, import and restart persistence, switching to the default, resize geometry, corrupted-data fallback and mouse-event transparency. Native image playback configuration is tested with motion enabled/disabled. The custom settings view is rendered with a synthetic image for layout inspection. Real user-imported image playback and physical drag remain field checks.
+
+## v0.15.1
+Queued assistance feedback rendered using the native card with fictional data; prompt text, request de-duplication, acknowledgement and previous native/Python model tests pass. No auto-send or remote wake is implied; the existing producer handles requests on its configured cadence.

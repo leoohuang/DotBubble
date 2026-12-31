@@ -20,6 +20,10 @@ struct Reminder: Codable, Equatable {
         let compact = title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         return compact.count > 56 ? String(compact.prefix(55)) + "…" : compact
     }
+    var assistancePrompt: String {
+        let details = body.trimmingCharacters(in:.whitespacesAndNewlines)
+        return "请帮我处理这项桌宠待办："+title+(details.isEmpty ? "" : "\n"+details)
+    }
     func matches(_ query: String, category selected: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (selected.isEmpty || category == selected) &&
@@ -616,6 +620,8 @@ struct ReminderCard: View {
     let queued: Bool
     var handled = false
     var openResponse: () -> Void = {}
+    var copyRequest: () -> Bool = { false }
+    @State private var copiedRequest = false
     var demoMode = false
     var edit: (() -> Void)? = nil
     var openInbox: () -> Void
@@ -668,7 +674,23 @@ struct ReminderCard: View {
                     ScrollView { reminderText(r).frame(maxWidth: .infinity, alignment: .leading) }
                 }
                 if queued {
-                    CapsuleLabel(symbol: "clock.badge.checkmark", text: "协助请求已排队，等待助手同步")
+                    VStack(alignment:.leading,spacing:9) {
+                        Label("协助请求已记录 · 等待同步",systemImage:"clock.badge.checkmark")
+                            .font(.system(size:12,weight:.bold)).foregroundStyle(.orange)
+                        Text("已保存在本机；连接的助手将在下次同步时处理。不是实时发送。")
+                            .font(.system(size:11)).foregroundStyle(textColor).fixedSize(horizontal:false,vertical:true)
+                        HStack(spacing:10) {
+                            Button { copiedRequest = copyRequest() } label: {
+                                Label(copiedRequest ? "已复制，去聊天粘贴" : "复制请求，立即去问",systemImage:copiedRequest ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size:11,weight:.semibold)).foregroundStyle(mint)
+                            }.buttonStyle(.plain)
+                            Spacer(minLength:0)
+                            Button("打开聊天",action:openResponse).font(.system(size:11)).buttonStyle(.plain).foregroundStyle(mint)
+                        }
+                    }.padding(11).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(Color.orange.opacity(0.10),in:RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(Color.orange.opacity(0.30),lineWidth:1))
+                    .accessibilityElement(children:.contain)
                 } else if handled {
                     Button(action: openResponse) {
                         CapsuleLabel(symbol: "checkmark.circle.fill", text: "助手已回应 · 打开对话")
@@ -689,7 +711,7 @@ struct ReminderCard: View {
                         .background(textColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(divider, lineWidth: 1))
                     }
-                    Button(action: request) { Label(handled ? "再请求" : "协助", systemImage: "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
+                    Button(action: request) { Label(queued ? "等待中" : handled ? "再请求" : "协助", systemImage: queued ? "clock" : "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
                 }
                 HStack {
                     Text(syncText).font(.system(size: 10)).foregroundStyle(muted)
@@ -709,7 +731,7 @@ struct ReminderCard: View {
             }
         }
         .padding(22)
-        .frame(width: 372, height: 335)
+        .frame(width: 372, height: queued ? 420 : 335)
         .background(
             RoundedRectangle(cornerRadius: 26).fill(
                 LinearGradient(colors: [gradientStart, ink], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -1568,14 +1590,16 @@ final class DotApp: NSObject, NSApplicationDelegate {
         active = r; mode = "detail"; detailWasAutomatic = false
         let list = inbox.pending()
         let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
-        let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: inbox.pendingHelpIDs().contains(r?.id ?? ""),
+        let queued = inbox.pendingHelpIDs().contains(r?.id ?? "")
+        let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: queued,
             handled: inbox.helpStatus(for: r?.id ?? "") == .handled,
             openResponse: { [weak self] in self?.openChat() },
+            copyRequest: { [weak self] in guard let self, let r else { return false }; return self.copyAssistancePrompt(r) },
             edit: r.flatMap { entry in inbox.isManual(entry) ? { [weak self] in self?.openEditor(entry) } : nil },
             openInbox: { [weak self] in self?.userDashboard() }, close: { [weak self] in self?.dismiss() },
             done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
             request: { [weak self] in self?.requestHelp() }, next: { [weak self] in self?.nextReminder() })
-        render(view, width: 372, height: 335, automatic: automatic)
+        render(view, width: 372, height: queued ? 420 : 335, automatic: automatic)
         if recordShown, let r { inbox.shown(r.id) }
     }
     @objc func openDashboard() {
@@ -1734,8 +1758,14 @@ final class DotApp: NSObject, NSApplicationDelegate {
         guard let r = active, !inbox.pendingHelpIDs().contains(r.id) else { return }
         do {
             try inbox.requestHelp(r)
-            show(r, automatic: false)
+            show(r, automatic: false, recordShown:false)
         } catch { let alert = NSAlert(); alert.messageText = "无法记录协助请求"; alert.informativeText = error.localizedDescription; alert.runModal() }
+    }
+    func copyAssistancePrompt(_ reminder: Reminder) -> Bool {
+        // Explicit click only: do not auto-paste/send or change any request state.
+        let board = NSPasteboard.general
+        board.clearContents()
+        return board.setString(reminder.assistancePrompt,forType:.string)
     }
     @objc func openChat() { if let url = URL(string: "https://chatgpt.com/") { NSWorkspace.shared.open(url) } }
     @objc func pause() { pausedUntil = Date().addingTimeInterval(3600); dismiss() }
@@ -1800,6 +1830,8 @@ func renderSampleViews(to folder: URL) throws {
     try write(PetAppearanceDashboard(skin:testSkin,preview:try PetImage(testSkin.data!),choose:blank,toggle:{_ in},remove:blank,resize:{_ in},back:blank).environment(\.colorScheme,.dark),named:"pet-appearance.png")
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
         openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "card.png")
+    try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: true, demoMode: true,
+        openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "help-queued.png")
     try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
         select: { _ in }, setInterval: { _ in }, pause: blank, close: blank).environment(\.colorScheme, .dark), named: "inbox.png")
     NSApplication.shared.appearance = NSAppearance(named: .aqua)
@@ -1894,6 +1926,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(speechNarrow.tail == .bottom && speechNarrow.rect.minY >= 53)
     let compact = Reminder(id:"x",title:"  Example\n reminder   ",body:"Body")
     precondition(compact.speechText == "Example reminder")
+    precondition(Reminder(id:"x",title:"Example",body:"Details").assistancePrompt == "请帮我处理这项桌宠待办：Example\nDetails")
     let left = NSRect(x: -1440, y: 0, width: 1440, height: 800)
     let right = NSRect(x: 0, y: 0, width: 1200, height: 700)
     precondition(PanelPlacement.closest(NSPoint(x: -500, y: 100), areas: [left,right]) == left)
