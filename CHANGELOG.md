@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.0 — Iteration 9/10: Onboarding and install lifecycle
+- Native first-run guide, explicit optional macOS login-item control, original app icon, verified install/upgrade and recoverable uninstall scripts preserving private data.
+
 ## 0.10.0 — Iteration 8/10: Adaptive appearance and accessibility
 - Dark/light/system appearance, native contrast palette, accessible orb title/count, labelled controls, application shortcuts, Escape and reduced-motion behavior; retained tested preferences and responsive layout.
 

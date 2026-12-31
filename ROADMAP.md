@@ -46,4 +46,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 8. v0.10.0 — Adaptive appearance and accessibility. Dark/light/system appearance, native contrast palette, accessible orb title/count, labelled controls, application shortcuts, Escape and reduced-motion behavior; retained tested preferences and responsive layout.
 
+9. v0.11.0 — Onboarding and install lifecycle. Native first-run guide, explicit optional macOS login-item control, original app icon, verified install/upgrade and recoverable uninstall scripts preserving private data.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

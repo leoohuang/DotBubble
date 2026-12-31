@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Foundation
+import ServiceManagement
 
 struct Reminder: Codable, Equatable {
     let id: String
@@ -619,6 +620,8 @@ struct InboxDashboard: View {
 struct SettingsDashboard: View {
     @State var preferences: NotificationPreferences
     let paused: Bool
+    var launchStatus = "未设置"
+    var configureLogin: () -> Void = {}
     var save: (NotificationPreferences) -> Void
     var pauseFor: (TimeInterval?) -> Void
     var back: () -> Void
@@ -665,11 +668,56 @@ struct SettingsDashboard: View {
                     Button("恢复提醒") { pauseFor(nil) }
                 }.frame(width: 142)
             }
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("登录时自动启动").font(.system(size: 12,weight: .semibold)).foregroundStyle(textColor)
+                    Text(launchStatus).font(.system(size: 10)).foregroundStyle(muted)
+                }
+                Spacer()
+                Button("管理") { configureLogin() }.buttonStyle(.plain).foregroundStyle(mint)
+            }.padding(9).background(surface, in: RoundedRectangle(cornerRadius: 9))
             Spacer(minLength: 0)
             Button("保存设置") { save(preferences) }.buttonStyle(DotButtonStyle(primary: true))
-        }.padding(24).frame(width: 405,height: 515)
+        }.padding(24).frame(width: 405,height: 565)
         .background(RoundedRectangle(cornerRadius: 26).fill(ink))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
+    }
+}
+
+struct WelcomeDashboard: View {
+    var openInbox: () -> Void
+    var openSettings: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Image(systemName: "sparkle").font(.system(size: 29, weight: .medium)).foregroundStyle(mint).padding(14).background(mint.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
+                VStack(alignment: .leading,spacing: 4) {
+                    Text("欢迎使用 DotBubble").font(.system(size: 21,weight: .bold)).foregroundStyle(textColor)
+                    Text("一个在桌面陪伴你的待办助手").font(.system(size: 11)).foregroundStyle(muted)
+                }
+                Spacer()
+            }
+            intro("circle.dotted","点开气泡","点击看待办；拖动到舒服的位置。")
+            intro("plus.circle","添加自己的事项","设置优先级、提醒时间和计划日期。")
+            intro("sparkles","需要帮忙时请求协助","只有连接的助手处理队列后，才会收到回应。")
+            intro("lock.shield","本地优先","提醒存储在本机，应用不直接发送邮件或调用付费 AI。")
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Button("调整设置", action: openSettings).buttonStyle(DotButtonStyle())
+                Button("开始使用", action: openInbox).buttonStyle(DotButtonStyle(primary: true))
+            }
+        }.padding(24).frame(width: 405,height: 455)
+        .background(RoundedRectangle(cornerRadius: 26).fill(ink))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
+    }
+    private func intro(_ icon: String,_ title: String,_ body: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(mint).font(.system(size: 19)).frame(width: 28)
+            VStack(alignment: .leading,spacing: 4) {
+                Text(title).font(.system(size: 13,weight: .semibold)).foregroundStyle(textColor)
+                Text(body).font(.system(size: 12)).foregroundStyle(muted).fixedSize(horizontal: false,vertical: true)
+            }; Spacer()
+        }
     }
 }
 
@@ -937,12 +985,15 @@ final class DotApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "提醒设置", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
+        menu.addItem(withTitle: "使用指南", action: #selector(openWelcome), keyEquivalent: "")
         menu.addItem(withTitle: "打开 ChatGPT", action: #selector(openChat), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 DotBubble", action: #selector(quit), keyEquivalent: "q")
         for menuItem in menu.items { menuItem.target = self }
         item.menu = menu
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
+        else if !UserDefaults.standard.bool(forKey: "onboardingSeen") && inbox.reminders.isEmpty { openWelcome() }
+        else { UserDefaults.standard.set(true, forKey: "onboardingSeen") }
         refresh()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wakeFromSleep), name: NSWorkspace.didWakeNotification, object: nil)
@@ -1082,13 +1133,51 @@ final class DotApp: NSObject, NSApplicationDelegate {
             }, close: { [weak self] in self?.dismiss() })
         render(view, width: 405, height: 530, automatic: false)
     }
+    @objc func openWelcome() {
+        active = nil; mode = "welcome"
+        UserDefaults.standard.set(true, forKey: "onboardingSeen")
+        let view = WelcomeDashboard(openInbox: { [weak self] in self?.userDashboard() }, openSettings: { [weak self] in self?.openSettings() })
+        render(view,width: 405,height: 455,automatic: false)
+    }
+    func loginStatus() -> String {
+        switch SMAppService.mainApp.status {
+        case .enabled: return "开启 · macOS 登录项"
+        case .requiresApproval: return "等待你在系统设置确认"
+        case .notRegistered: return "关闭 · 默认不启用"
+        case .notFound: return "当前安装形式不支持"
+        @unknown default: return "状态未知"
+        }
+    }
+    func manageLogin() {
+        let service = SMAppService.mainApp
+        let alert = NSAlert()
+        alert.messageText = "登录时自动启动"
+        alert.informativeText = "这是可选设置。开启后，macOS 登录时运行 DotBubble；也可随时关闭。"
+        if service.status == .enabled { alert.addButton(withTitle: "关闭自动启动") }
+        else if service.status == .requiresApproval { alert.addButton(withTitle: "打开系统设置") }
+        else { alert.addButton(withTitle: "开启自动启动") }
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "系统登录项设置")
+        let choice = alert.runModal()
+        do {
+            if choice == .alertFirstButtonReturn {
+                if service.status == .enabled { try service.unregister() }
+                else if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                else { try service.register() }
+            } else if choice == .alertThirdButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            let errorAlert = NSAlert(); errorAlert.messageText = "自动启动设置未成功"; errorAlert.informativeText = error.localizedDescription; errorAlert.runModal()
+        }
+        openSettings()
+    }
     @objc func openSettings() {
         active = nil; mode = "settings"
         let view = SettingsDashboard(preferences: preferences, paused: pausedUntil > Date(),
+            launchStatus: loginStatus(), configureLogin: { [weak self] in self?.manageLogin() },
             save: { [weak self] p in self?.preferences = p; p.save(); self?.applyAppearance(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
             pauseFor: { [weak self] seconds in self?.pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantPast; self?.openSettings() },
             back: { [weak self] in self?.openDashboard() })
-        render(view, width: 405, height: 515, automatic: false)
+        render(view, width: 405, height: 565, automatic: false)
     }
     func openHistory() {
         active = nil; mode = "history"
