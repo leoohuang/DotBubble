@@ -4,8 +4,15 @@ DotBubble does not access a mailbox, calendar or generative AI service itself. A
 
 ## Feed
 
+**Try the app without an integration first.** Choose **预览一句话提醒** (Preview a bubble) in the menu bar, then create a personal reminder using **新建** (New) in the inbox.
+
+The example below is a CLI-only test in an isolated temporary directory. It does not update the running app or its real reminders. Run the entire block from the repository root.
+
 ```sh
-python3 scripts/feed.py replace <<'JSON'
+(
+set -e
+demo_dir="$(mktemp -d)"
+DOTBUBBLE_HOME="$demo_dir" python3 scripts/feed.py replace <<'JSON'
 [
   {
     "id": "demo-reminder",
@@ -19,6 +26,15 @@ python3 scripts/feed.py replace <<'JSON'
   }
 ]
 JSON
+DOTBUBBLE_HOME="$demo_dir" python3 scripts/feed.py show
+)
+```
+
+**Live producer:** the real `replace` command overwrites the entire synced feed; it never appends or merges items. Only run it when you have produced and validated a complete current snapshot from authorized sources. Do not write the fictional example above to your live app. If a source is temporarily unavailable, retain its known unresolved items. The app reads the real feed on its next local check.
+
+```sh
+# Replace the placeholder path with your producer's complete snapshot.
+python3 scripts/feed.py replace < /path/to/complete-reminders.json
 ```
 
 | Field | Type | Meaning |
@@ -32,13 +48,13 @@ JSON
 | `source` | optional string | Producer-specific source reference. |
 | `url` | optional string | Reserved metadata field; the current UI does not automatically open it. |
 
-Timestamps must be ISO 8601 UTC strings such as `2027-01-05T12:00:00Z`. The adapter rejects duplicate IDs, reversed start/deadline and invalid priorities. It replaces the feed atomically. An external refresh does not overwrite manual tasks or local state.
+Timestamps must be ISO 8601 UTC strings such as `2027-01-05T12:00:00Z`. The adapter rejects duplicate IDs, reversed start/deadline and invalid priorities. It replaces the full producer feed atomically. An external refresh does not overwrite manual tasks or local state.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `python3 scripts/feed.py replace` | Replace the producer feed using a JSON array from stdin. |
+| `python3 scripts/feed.py replace` | Replace the entire producer feed using a complete JSON array from stdin; not an append or merge. |
 | `python3 scripts/feed.py show` | Read current producer feed, local completion/snooze state and manual reminders. Private output. |
 | `python3 scripts/feed.py record-sync ok` | Record a successful source check even if no feed items change. |
 | `python3 scripts/feed.py record-sync error` | Record a failed producer check, without inventing unseen items. |

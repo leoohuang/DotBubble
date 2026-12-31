@@ -74,6 +74,8 @@ cd DotBubble
 
 The installer puts the app in `~/Applications/DotBubble.app` and launches it. No API key, account or paid service is required for local reminders and small talk.
 
+**Try it first:** choose **预览一句话提醒** (Preview a bubble) in the menu bar, then create your own first reminder with **新建** (New) in the inbox. Neither step requires an external assistant.
+
 > This is a local, ad-hoc-signed build, not a notarized download. The repository does not yet ship a signed public installer.
 
 | Interaction | What to do |
@@ -111,10 +113,13 @@ flowchart LR
     B <--> E["Private task and reminder state"]
 ```
 
-A quick, fictional example:
+Try the adapter in a disposable directory first. This is a **CLI-only sandbox**; the running desktop app will not display this fictional reminder.
 
 ```bash
-python3 scripts/feed.py replace <<'JSON'
+(
+set -e
+demo_dir="$(mktemp -d)"
+DOTBUBBLE_HOME="$demo_dir" python3 scripts/feed.py replace <<'JSON'
 [
   {
     "id": "sample-task",
@@ -125,9 +130,11 @@ python3 scripts/feed.py replace <<'JSON'
   }
 ]
 JSON
+DOTBUBBLE_HOME="$demo_dir" python3 scripts/feed.py show
+)
 ```
 
-The desktop app picks up the feed on its next local check. Use stable IDs to preserve completion and snooze across refreshes.
+For a real integration, the producer must send its **complete current reminder snapshot**. Without `DOTBUBBLE_HOME`, `replace` overwrites the entire synced feed in the live app directory, not just one item. Do not send toy JSON to a connected app. Manual tasks and local state are stored separately. Use stable IDs to preserve completion and snooze across refreshes.
 
 **[Read the complete integration guide →](docs/INTEGRATION.md)** for the JSON schema, sync receipts and safe request acknowledgement.
 
