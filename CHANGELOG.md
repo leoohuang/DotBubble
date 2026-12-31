@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.0 — Iteration 8/10: Adaptive appearance and accessibility
+- Dark/light/system appearance, native contrast palette, accessible orb title/count, labelled controls, application shortcuts, Escape and reduced-motion behavior; retained tested preferences and responsive layout.
+
 ## 0.9.0 — Iteration 7/10: Display, wake and relaunch resilience
 - Nearest-screen placement handles negative coordinates, small displays and monitor changes; card scrolling on small displays, persisted next-popup time and wake grace window; geometry and boundary tests.
 

@@ -44,4 +44,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 7. v0.9.0 — Display, wake and relaunch resilience. Nearest-screen placement handles negative coordinates, small displays and monitor changes; card scrolling on small displays, persisted next-popup time and wake grace window; geometry and boundary tests.
 
+8. v0.10.0 — Adaptive appearance and accessibility. Dark/light/system appearance, native contrast palette, accessible orb title/count, labelled controls, application shortcuts, Escape and reduced-motion behavior; retained tested preferences and responsive layout.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

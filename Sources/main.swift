@@ -40,6 +40,7 @@ struct NotificationPreferences: Equatable {
     var activeEnd: Int = 22
     var popupSeconds: Int = 70
     var automatic: Bool = true
+    var appearance: String = "dark"
     static let intervals = [15, 30, 60, 120]
     static let durations = [30, 70, 120]
     static func allowed(hour: Int, start: Int, end: Int) -> Bool {
@@ -54,12 +55,13 @@ struct NotificationPreferences: Equatable {
         return NotificationPreferences(interval: intervals.contains(interval) ? interval : 30,
             activeStart: (0...23).contains(start) ? start : 8, activeEnd: (0...23).contains(end) ? end : 22,
             popupSeconds: durations.contains(duration) ? duration : 70,
-            automatic: defaults.object(forKey: "automaticPopups") as? Bool ?? true)
+            automatic: defaults.object(forKey: "automaticPopups") as? Bool ?? true,
+            appearance: ["dark","light","system"].contains(defaults.string(forKey: "appearance") ?? "") ? defaults.string(forKey: "appearance")! : "dark")
     }
     func save(_ defaults: UserDefaults = .standard) {
         defaults.set(interval * 60, forKey: "popupInterval")
         defaults.set(activeStart, forKey: "activeStart"); defaults.set(activeEnd, forKey: "activeEnd")
-        defaults.set(popupSeconds, forKey: "popupSeconds"); defaults.set(automatic, forKey: "automaticPopups")
+        defaults.set(popupSeconds, forKey: "popupSeconds"); defaults.set(automatic, forKey: "automaticPopups"); defaults.set(appearance, forKey: "appearance")
     }
     var windowLabel: String {
         if !automatic { return "仅手动打开" }
@@ -325,11 +327,21 @@ final class BubbleWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private let ink = Color(red: 0.065, green: 0.092, blue: 0.10)
-private let surface = Color(red: 0.105, green: 0.145, blue: 0.15)
-private let mint = Color(red: 0.59, green: 0.96, blue: 0.77)
-private let muted = Color(red: 0.65, green: 0.73, blue: 0.72)
-private let divider = Color.white.opacity(0.10)
+private func themed(_ dark: (CGFloat,CGFloat,CGFloat), _ light: (CGFloat,CGFloat,CGFloat)) -> Color {
+    Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
+        let c = isDark ? dark : light
+        return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+    })
+}
+private let ink = themed((0.065,0.092,0.10),(0.96,0.98,0.97))
+private let surface = themed((0.105,0.145,0.15),(0.90,0.94,0.93))
+private let mint = themed((0.59,0.96,0.77),(0.04,0.45,0.32))
+private let muted = themed((0.65,0.73,0.72),(0.28,0.39,0.36))
+private let textColor = themed((0.96,0.98,0.97),(0.06,0.14,0.12))
+private let accentText = themed((0.065,0.092,0.10),(0.99,1,1))
+private let gradientStart = themed((0.13,0.18,0.17),(0.93,0.97,0.94))
+private let divider = textColor.opacity(0.12)
 
 struct CapsuleLabel: View {
     var symbol: String
@@ -348,9 +360,9 @@ struct DotButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(primary ? ink : Color.white.opacity(0.91))
+            .foregroundStyle(primary ? accentText : textColor.opacity(0.91))
             .frame(maxWidth: .infinity).frame(height: 40)
-            .background(primary ? mint : Color.white.opacity(configuration.isPressed ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 12))
+            .background(primary ? mint : textColor.opacity(configuration.isPressed ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(primary ? Color.clear : divider, lineWidth: 1))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -379,7 +391,7 @@ struct ReminderCard: View {
                     .frame(width: 32, height: 32)
                     .background(mint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("DotBubble").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Text("DotBubble").font(.system(size: 14, weight: .bold)).foregroundStyle(textColor)
                     Text("你的桌面搭档").font(.system(size: 10)).foregroundStyle(muted)
                 }
                 Spacer()
@@ -392,7 +404,7 @@ struct ReminderCard: View {
                 Button(action: openInbox) {
                     HStack(spacing: 5) { Image(systemName: "tray.full"); Text("\(pending)") }
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
-                        .padding(9).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                        .padding(9).background(textColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(.plain).help("打开全部待办")
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
@@ -410,7 +422,7 @@ struct ReminderCard: View {
                     }
                 }
                 Text(r.title).font(.system(size: 23, weight: .semibold, design: .default))
-                    .foregroundStyle(.white).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(textColor).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(r.body).font(.system(size: 13)).foregroundStyle(muted)
                     .lineSpacing(4).lineLimit(4).fixedSize(horizontal: false, vertical: true)
@@ -434,7 +446,7 @@ struct ReminderCard: View {
                             Button("明天再提醒") { snooze(86400) }
                         } label: { Label("稍后", systemImage: "clock") }
                         .menuStyle(.borderlessButton).frame(maxWidth: .infinity).frame(height: 40)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                        .background(textColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(divider, lineWidth: 1))
                     }
                     Button(action: request) { Label(handled ? "再请求" : "协助", systemImage: "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
@@ -450,7 +462,7 @@ struct ReminderCard: View {
             } else {
                 Spacer()
                 Image(systemName: "checkmark.seal").font(.system(size: 42, weight: .light)).foregroundStyle(mint).frame(maxWidth: .infinity)
-                Text("暂时没有待办").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity)
+                Text("暂时没有待办").font(.system(size: 22, weight: .semibold)).foregroundStyle(textColor).frame(maxWidth: .infinity)
                 Text("有重要的事情，我再来提醒你。").font(.system(size: 13)).foregroundStyle(muted).frame(maxWidth: .infinity)
                 Spacer()
                 Text(syncText).font(.system(size: 11)).foregroundStyle(muted)
@@ -460,10 +472,9 @@ struct ReminderCard: View {
         .frame(width: 372, height: 335)
         .background(
             RoundedRectangle(cornerRadius: 26).fill(
-                LinearGradient(colors: [Color(red: 0.13, green: 0.18, blue: 0.17), ink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                LinearGradient(colors: [gradientStart, ink], startPoint: .topLeading, endPoint: .bottomTrailing))
         )
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -494,13 +505,13 @@ struct InboxDashboard: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("你的待办").font(.system(size: 25, weight: .bold)).foregroundStyle(.white)
+                    Text("你的待办").font(.system(size: 25, weight: .bold)).foregroundStyle(textColor)
                     Text("DotBubble · 只提醒真正重要的事").font(.system(size: 12)).foregroundStyle(muted)
                 }
                 Spacer()
                 Button(action: create) {
                     Label("新建", systemImage: "plus").font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ink).padding(.horizontal, 12).padding(.vertical, 9)
+                        .foregroundStyle(accentText).padding(.horizontal, 12).padding(.vertical, 9)
                         .background(mint, in: RoundedRectangle(cornerRadius: 10))
                 }.buttonStyle(.plain).accessibilityLabel("新建个人待办")
                 Button(action: openSettings) { Image(systemName: "gearshape").foregroundStyle(muted).padding(7) }.buttonStyle(.plain).accessibilityLabel("提醒设置")
@@ -517,7 +528,7 @@ struct InboxDashboard: View {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(muted)
                     if demoMode { Text("搜索待办").foregroundStyle(muted); Spacer() }
-                    else { TextField("搜索标题、备注", text: $query).textFieldStyle(.plain).foregroundStyle(.white).accessibilityLabel("搜索待办") }
+                    else { TextField("搜索标题、备注", text: $query).textFieldStyle(.plain).foregroundStyle(textColor).accessibilityLabel("搜索待办") }
                     if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(muted) }.buttonStyle(.plain) }
                 }.font(.system(size: 12)).padding(9).background(surface, in: RoundedRectangle(cornerRadius: 9))
                 if demoMode { CapsuleLabel(symbol: "line.3.horizontal.decrease", text: "全部分类") }
@@ -550,7 +561,7 @@ struct InboxDashboard: View {
             Rectangle().fill(divider).frame(height: 1)
             HStack {
                 if demoMode {
-                    Label("每 30 分钟", systemImage: "timer").foregroundStyle(.white).font(.system(size: 13))
+                    Label("每 30 分钟", systemImage: "timer").foregroundStyle(textColor).font(.system(size: 13))
                 } else {
                     Menu {
                         Button("每 15 分钟") { setInterval(900) }
@@ -560,7 +571,7 @@ struct InboxDashboard: View {
                     } label: {
                         Label("每 \(Int(interval / 60)) 分钟", systemImage: "timer")
                     }.menuStyle(.borderlessButton).frame(maxWidth: 150)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(textColor)
                 }
                 Spacer()
                 Button(paused ? "恢复提醒" : "暂停一小时", action: pause).buttonStyle(.plain).foregroundStyle(mint).font(.system(size: 12, weight: .medium))
@@ -572,12 +583,11 @@ struct InboxDashboard: View {
             .onChange(of: selectedCategory) { _ in searchChanged(query, selectedCategory) }
             .background(RoundedRectangle(cornerRadius: 26).fill(ink))
             .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
-            .preferredColorScheme(.dark)
-    }
+        }
     func stat(_ label: String, count: Int, icon: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Image(systemName: icon).foregroundStyle(tint).font(.system(size: 14, weight: .medium))
-            Text("\(count)").font(.system(size: 24, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+            Text("\(count)").font(.system(size: 24, weight: .semibold, design: .rounded)).foregroundStyle(textColor)
             Text(label).font(.system(size: 11)).foregroundStyle(muted)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(surface, in: RoundedRectangle(cornerRadius: 14))
@@ -588,7 +598,7 @@ struct InboxDashboard: View {
                 RoundedRectangle(cornerRadius: 4).fill(deferred ? Color.orange.opacity(0.65) : mint)
                     .frame(width: 4, height: 33)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(r.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                    Text(r.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(textColor).lineLimit(2)
                     HStack(spacing: 5) {
                         Text(r.category)
                         if r.source == "local:manual" { Text("· 本地").foregroundStyle(mint) }
@@ -617,7 +627,7 @@ struct SettingsDashboard: View {
             HStack {
                 Button(action: back) { Image(systemName: "chevron.left").foregroundStyle(mint).padding(9) }.buttonStyle(.plain).accessibilityLabel("返回待办")
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("提醒设置").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text("提醒设置").font(.system(size: 24, weight: .bold)).foregroundStyle(textColor)
                     Text("让气泡适应你的节奏").font(.system(size: 11)).foregroundStyle(muted)
                 }
                 Spacer()
@@ -640,6 +650,13 @@ struct SettingsDashboard: View {
                 }.pickerStyle(.segmented).labelsHidden()
             }.padding(14).background(surface, in: RoundedRectangle(cornerRadius: 13))
             HStack {
+                Text("界面外观").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                Spacer()
+                Picker("界面外观", selection: $preferences.appearance) {
+                    Text("深色").tag("dark"); Text("浅色").tag("light"); Text("跟随系统").tag("system")
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+            }
+            HStack {
                 Text(paused ? "当前已暂停提醒" : "临时暂停").font(.system(size: 12)).foregroundStyle(muted)
                 Spacer()
                 Menu(paused ? "恢复或调整" : "暂停一段时间") {
@@ -650,10 +667,9 @@ struct SettingsDashboard: View {
             }
             Spacer(minLength: 0)
             Button("保存设置") { save(preferences) }.buttonStyle(DotButtonStyle(primary: true))
-        }.padding(24).frame(width: 405,height: 470)
+        }.padding(24).frame(width: 405,height: 515)
         .background(RoundedRectangle(cornerRadius: 26).fill(ink))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -668,13 +684,13 @@ struct HistoryDashboard: View {
             HStack {
                 Button(action: back) { Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(mint).padding(10) }.buttonStyle(.plain).accessibilityLabel("返回待办")
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("已处理历史").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text("已处理历史").font(.system(size: 24, weight: .bold)).foregroundStyle(textColor)
                     Text("恢复误标的事项 · 保留处理记录").font(.system(size: 11)).foregroundStyle(muted)
                 }
                 Spacer()
                 Text("\(entries.count)").font(.system(size: 20, weight: .bold)).foregroundStyle(mint)
             }
-            TextField("搜索历史", text: $query).textFieldStyle(.plain).padding(11).background(surface, in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(.white)
+            TextField("搜索历史", text: $query).textFieldStyle(.plain).padding(11).background(surface, in: RoundedRectangle(cornerRadius: 10)).foregroundStyle(textColor)
             ScrollView {
                 VStack(spacing: 9) {
                     if entries.filter({ $0.reminder.matches(query, category: "") }).isEmpty {
@@ -684,7 +700,7 @@ struct HistoryDashboard: View {
                         HStack(alignment: .center, spacing: 10) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(mint.opacity(0.7))
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(entry.reminder.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                                Text(entry.reminder.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(textColor).lineLimit(2)
                                 Text(entry.completedAt?.formatted(.dateTime.month().day().hour().minute()) ?? "旧版记录 · 时间未知").font(.system(size: 10)).foregroundStyle(muted)
                             }
                             Spacer()
@@ -700,8 +716,7 @@ struct HistoryDashboard: View {
         }.padding(24).frame(width: 405, height: 493)
           .background(RoundedRectangle(cornerRadius: 26).fill(ink))
           .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
-          .preferredColorScheme(.dark)
-    }
+      }
 }
 
 struct ManualEditor: View {
@@ -738,7 +753,7 @@ struct ManualEditor: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(existing == nil ? "新建待办" : "编辑待办").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text(existing == nil ? "新建待办" : "编辑待办").font(.system(size: 24, weight: .bold)).foregroundStyle(textColor)
                     Text("个人事项默认保存在这台 Mac").font(.system(size: 11)).foregroundStyle(muted)
                 }
                 Spacer()
@@ -747,7 +762,7 @@ struct ManualEditor: View {
             Rectangle().fill(divider).frame(height: 1)
             Text("事项名称").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
             TextField("例如：复习英语课的笔记", text: $title)
-                .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(.white)
+                .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(textColor)
                 .padding(11).background(surface, in: RoundedRectangle(cornerRadius: 10)).focused($titleFocused)
                 .accessibilityLabel("事项名称")
             HStack {
@@ -755,7 +770,7 @@ struct ManualEditor: View {
                 Spacer()
                 Text("\(notes.count)/1000").font(.system(size: 10)).foregroundStyle(muted)
             }
-            TextEditor(text: $notes).font(.system(size: 13)).foregroundStyle(.white)
+            TextEditor(text: $notes).font(.system(size: 13)).foregroundStyle(textColor)
                 .scrollContentBackground(.hidden).padding(6).frame(height: 75)
                 .background(surface, in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityLabel("备注")
@@ -812,8 +827,7 @@ struct ManualEditor: View {
         }.padding(24).frame(width: 405, height: 575)
             .background(RoundedRectangle(cornerRadius: 26).fill(ink))
             .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
-            .preferredColorScheme(.dark)
-            .onAppear { titleFocused = true }
+                .onAppear { titleFocused = true }
     }
 }
 
@@ -823,7 +837,15 @@ final class BubbleView: NSView {
     private var startMouse: NSPoint?
     private var startOrigin: NSPoint?
     private var didDrag = false
-    var count = 0 { didSet { needsDisplay = true } }
+    var count = 0 { didSet { needsDisplay = true; setAccessibilityLabel("DotBubble，\(count) 项待办") } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true); setAccessibilityRole(.button)
+        setAccessibilityLabel("DotBubble，0 项待办")
+        setAccessibilityHelp("打开待办；可拖动改变位置")
+    }
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
     override func draw(_ dirtyRect: NSRect) {
         let b = bounds.insetBy(dx: 4, dy: 4)
         let circle = NSBezierPath(ovalIn: b)
@@ -839,7 +861,7 @@ final class BubbleView: NSView {
         if count > 0 {
             let badge = NSBezierPath(ovalIn: NSRect(x: 44, y: 44, width: 18, height: 18))
             NSColor(red: 0.60, green: 0.97, blue: 0.77, alpha: 1).setFill(); badge.fill()
-            let number = String(min(count, 9)) as NSString
+            let number = (count > 9 ? "9+" : String(count)) as NSString
             let a: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold), .foregroundColor: NSColor(red: 0.07, green: 0.11, blue: 0.11, alpha: 1)]
             let s = number.size(withAttributes: a)
             number.draw(at: NSPoint(x: 53-s.width/2, y: 53-s.height/2), withAttributes: a)
@@ -878,6 +900,13 @@ final class DotApp: NSObject, NSApplicationDelegate {
         get { TimeInterval(preferences.interval * 60) }
         set { preferences.interval = Int(newValue / 60); preferences.save(); nextPop = Date().addingTimeInterval(newValue) }
     }
+    func applyAppearance() {
+        switch preferences.appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "system": NSApp.appearance = nil
+        default: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
     var dashboardQuery = ""
     var dashboardCategory = ""
     var lastReadyIDs: [String] = []
@@ -888,6 +917,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var presentation = UUID()
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        applyAppearance()
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-78
         let y = UserDefaults.standard.object(forKey: "orbY") as? Double ?? area.minY+94
@@ -902,8 +932,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "DotBubble")
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开全部待办", action: #selector(openDashboard), keyEquivalent: "")
-        menu.addItem(withTitle: "新建个人待办", action: #selector(createManual), keyEquivalent: "")
+        menu.addItem(withTitle: "打开全部待办", action: #selector(userDashboard), keyEquivalent: "o")
+        menu.addItem(withTitle: "新建个人待办", action: #selector(createManual), keyEquivalent: "n")
         menu.addItem(withTitle: "提醒设置", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
@@ -971,7 +1001,11 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     func toggle() {
         inbox.reload()
-        if card != nil { dismiss() } else { openDashboard() }
+        if card != nil { dismiss() } else { userDashboard() }
+    }
+    @objc func userDashboard() {
+        openDashboard()
+        NSApp.activate(ignoringOtherApps: true); card?.makeKeyAndOrderFront(nil)
     }
     func position(width: CGFloat, height: CGFloat) -> NSRect {
         let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX, y: orb.frame.midY), areas: NSScreen.screens.map(\.visibleFrame))
@@ -985,7 +1019,11 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let epoch = UUID()
         presentation = epoch
         // Scroll oversized content on a small display without clipping action buttons.
-        let root = AnyView(ScrollView([.vertical, .horizontal], showsIndicators: rect.width < width || rect.height < height) { view })
+        let root = GeometryReader { geometry in
+            if geometry.size.width + 0.5 < width || geometry.size.height + 0.5 < height {
+                ScrollView([.vertical, .horizontal], showsIndicators: true) { view }
+            } else { view }
+        }.onExitCommand { [weak self] in self?.dismiss() }
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(x: 0,y: 0,width: rect.width,height: rect.height)
         host.autoresizingMask = [.width, .height]
@@ -993,8 +1031,12 @@ final class DotApp: NSObject, NSApplicationDelegate {
         w.contentView = host
         card = w
         if fresh {
-            w.alphaValue = 0; w.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; w.animator().alphaValue = 1 }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                w.alphaValue = 1; w.orderFrontRegardless()
+            } else {
+                w.alphaValue = 0; w.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; w.animator().alphaValue = 1 }
+            }
         } else {
             w.alphaValue = 1; w.orderFrontRegardless()
         }
@@ -1012,7 +1054,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             handled: inbox.helpStatus(for: r?.id ?? "") == .handled,
             openResponse: { [weak self] in self?.openChat() },
             edit: r.flatMap { entry in inbox.isManual(entry) ? { [weak self] in self?.openEditor(entry) } : nil },
-            openInbox: { [weak self] in self?.openDashboard() }, close: { [weak self] in self?.dismiss() },
+            openInbox: { [weak self] in self?.userDashboard() }, close: { [weak self] in self?.dismiss() },
             done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
             request: { [weak self] in self?.requestHelp() }, next: { [weak self] in self?.nextReminder() })
         render(view, width: 372, height: 335, automatic: automatic)
@@ -1043,10 +1085,10 @@ final class DotApp: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         active = nil; mode = "settings"
         let view = SettingsDashboard(preferences: preferences, paused: pausedUntil > Date(),
-            save: { [weak self] p in self?.preferences = p; p.save(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
+            save: { [weak self] p in self?.preferences = p; p.save(); self?.applyAppearance(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
             pauseFor: { [weak self] seconds in self?.pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantPast; self?.openSettings() },
             back: { [weak self] in self?.openDashboard() })
-        render(view, width: 405, height: 470, automatic: false)
+        render(view, width: 405, height: 515, automatic: false)
     }
     func openHistory() {
         active = nil; mode = "history"
@@ -1054,6 +1096,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             back: { [weak self] in self?.openDashboard() },
             restore: { [weak self] id in self?.inbox.restore(id); self?.badge.count = self?.inbox.pending().count ?? 0; self?.openDashboard() })
         render(view, width: 405, height: 493, automatic: false)
+        card?.makeKeyAndOrderFront(nil)
     }
     @objc func createManual() { openEditor(nil) }
     func openEditor(_ existing: Reminder?) {
@@ -1106,6 +1149,7 @@ func renderSampleViews(to folder: URL) throws {
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
         try png.write(to: folder.appendingPathComponent(name))
     }
+    NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
     let sample = Reminder(id: "sample-1", title: "今天的学习计划完成了吗？", body: "留出 20 分钟整理笔记，或者让你的助手帮你梳理下一步。", category: "学习")
     let later = Reminder(id: "manual:sample-2", title: "确认明天的会议安排", body: "打开日程，检查时间和地点。", category: "日程", source: "local:manual")
     let mail = Reminder(id: "sample-3", title: "有一封邮件需要回复", body: "可以先请助手拟一份回复，再决定是否发送。", category: "邮件")
@@ -1113,7 +1157,10 @@ func renderSampleViews(to folder: URL) throws {
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
         openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank), named: "card.png")
     try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
-        select: { _ in }, setInterval: { _ in }, pause: blank, close: blank), named: "inbox.png")
+        select: { _ in }, setInterval: { _ in }, pause: blank, close: blank).environment(\.colorScheme, .dark), named: "inbox.png")
+    NSApplication.shared.appearance = NSAppearance(named: .aqua)
+    try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
+        select: { _ in }, setInterval: { _ in }, pause: blank, close: blank).environment(\.colorScheme, .light), named: "inbox-light.png")
 }
 if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 < CommandLine.arguments.count {
     try MainActor.assumeIsolated {
