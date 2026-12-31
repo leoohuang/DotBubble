@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 struct Reminder: Codable, Equatable {
@@ -70,7 +71,16 @@ final class Inbox {
     func shown(_ id: String) { state.lastShown[id] = Date(); save() }
     func complete(_ id: String) { state.completed.insert(id); state.snoozed.removeValue(forKey: id); save() }
     func snooze(_ id: String, seconds: TimeInterval = 1800) { state.snoozed[id] = Date().addingTimeInterval(seconds); save() }
+    func pendingHelpIDs() -> Set<String> {
+        let files = (try? FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)) ?? []
+        return Set(files.compactMap { url in
+            guard url.pathExtension == "json", let data = try? Data(contentsOf: url),
+                  let request = try? decoder.decode(HelpRequest.self, from: data) else { return nil }
+            return request.reminderID
+        })
+    }
     func requestHelp(_ reminder: Reminder) throws {
+        guard !pendingHelpIDs().contains(reminder.id) else { return }
         try FileManager.default.createDirectory(at: AppPaths.requests, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let event = HelpRequest(id: UUID().uuidString, reminderID: reminder.id, title: reminder.title, source: reminder.source, createdAt: Date())
         let path = AppPaths.requests.appendingPathComponent(event.id + ".json")
@@ -82,28 +92,256 @@ final class BubbleWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
+
+private let ink = Color(red: 0.065, green: 0.092, blue: 0.10)
+private let surface = Color(red: 0.105, green: 0.145, blue: 0.15)
+private let mint = Color(red: 0.59, green: 0.96, blue: 0.77)
+private let muted = Color(red: 0.65, green: 0.73, blue: 0.72)
+private let divider = Color.white.opacity(0.10)
+
+struct CapsuleLabel: View {
+    var symbol: String
+    var text: String
+    var tint: Color = mint
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(tint.opacity(0.09), in: Capsule())
+    }
+}
+struct DotButtonStyle: ButtonStyle {
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(primary ? ink : Color.white.opacity(0.91))
+            .frame(maxWidth: .infinity).frame(height: 40)
+            .background(primary ? mint : Color.white.opacity(configuration.isPressed ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(primary ? Color.clear : divider, lineWidth: 1))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+struct ReminderCard: View {
+    let reminder: Reminder?
+    let pending: Int
+    let index: Int
+    let syncText: String
+    let queued: Bool
+    var demoMode = false
+    var openInbox: () -> Void
+    var close: () -> Void
+    var done: () -> Void
+    var snooze: (TimeInterval) -> Void
+    var request: () -> Void
+    var next: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 9) {
+                Image(systemName: "sparkle").font(.system(size: 19, weight: .medium)).foregroundStyle(mint)
+                    .frame(width: 32, height: 32)
+                    .background(mint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("DotBubble").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Text("你的桌面搭档").font(.system(size: 10)).foregroundStyle(muted)
+                }
+                Spacer()
+                Button(action: openInbox) {
+                    HStack(spacing: 5) { Image(systemName: "tray.full"); Text("\(pending)") }
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                        .padding(9).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.plain).help("打开全部待办")
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                        .frame(width: 24, height: 30)
+                }.buttonStyle(.plain).help("关闭气泡")
+            }
+            Rectangle().fill(divider).frame(height: 1)
+            if let r = reminder {
+                HStack {
+                    CapsuleLabel(symbol: r.category.contains("邮箱") ? "envelope" : "flag", text: r.category)
+                    Spacer()
+                    if let due = r.due {
+                        Text("计划 " + due.formatted(.dateTime.month(.abbreviated).day()))
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                    }
+                }
+                Text(r.title).font(.system(size: 23, weight: .semibold, design: .default))
+                    .foregroundStyle(.white).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(r.body).font(.system(size: 13)).foregroundStyle(muted)
+                    .lineSpacing(4).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
+                if queued {
+                    CapsuleLabel(symbol: "checkmark.circle.fill", text: "已加入协助队列；下次同步处理")
+                }
+                HStack(spacing: 8) {
+                    Button(action: done) { Label("已处理", systemImage: "checkmark") }.buttonStyle(DotButtonStyle(primary: true))
+                    if demoMode {
+                        Button(action: {}) { Label("稍后", systemImage: "clock") }.buttonStyle(DotButtonStyle())
+                    } else {
+                        Menu {
+                            Button("15 分钟后") { snooze(900) }
+                            Button("30 分钟后") { snooze(1800) }
+                            Button("1 小时后") { snooze(3600) }
+                            Button("明天再提醒") { snooze(86400) }
+                        } label: { Label("稍后", systemImage: "clock") }
+                        .menuStyle(.borderlessButton).frame(maxWidth: .infinity).frame(height: 40)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(divider, lineWidth: 1))
+                    }
+                    Button(action: request) { Label("协助", systemImage: "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
+                }
+                HStack {
+                    Text(syncText).font(.system(size: 10)).foregroundStyle(muted)
+                    Spacer()
+                    Button(action: next) {
+                        Label("\(index + 1)/\(max(pending, 1))  下一条", systemImage: "chevron.right")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(mint)
+                    }.buttonStyle(.plain).disabled(pending < 2)
+                }
+            } else {
+                Spacer()
+                Image(systemName: "checkmark.seal").font(.system(size: 42, weight: .light)).foregroundStyle(mint).frame(maxWidth: .infinity)
+                Text("暂时没有待办").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity)
+                Text("有重要的事情，我再来提醒你。").font(.system(size: 13)).foregroundStyle(muted).frame(maxWidth: .infinity)
+                Spacer()
+                Text(syncText).font(.system(size: 11)).foregroundStyle(muted)
+            }
+        }
+        .padding(22)
+        .frame(width: 372, height: 335)
+        .background(
+            RoundedRectangle(cornerRadius: 26).fill(
+                LinearGradient(colors: [Color(red: 0.13, green: 0.18, blue: 0.17), ink], startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct InboxDashboard: View {
+    let ready: [Reminder]
+    let deferred: [Reminder]
+    let completedCount: Int
+    let syncText: String
+    let interval: TimeInterval
+    var demoMode = false
+    var select: (Reminder) -> Void
+    var setInterval: (TimeInterval) -> Void
+    var pause: () -> Void
+    var close: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("你的待办").font(.system(size: 25, weight: .bold)).foregroundStyle(.white)
+                    Text("DotBubble · 只提醒真正重要的事").font(.system(size: 12)).foregroundStyle(muted)
+                }
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").foregroundStyle(muted).padding(10) }.buttonStyle(.plain)
+            }
+            HStack(spacing: 9) {
+                stat("待处理", count: ready.count, icon: "tray.full", tint: mint)
+                stat("稍后", count: deferred.count, icon: "clock", tint: .orange)
+                stat("已处理", count: completedCount, icon: "checkmark.circle", tint: muted)
+            }
+            if demoMode {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(ready, id: \.id) { r in row(r, deferred: false) }
+                }
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 9) {
+                        if ready.isEmpty {
+                            Text("没有需要立即处理的事项。").font(.system(size: 13)).foregroundStyle(muted).padding(.vertical, 16)
+                        }
+                        ForEach(ready, id: \.id) { r in row(r, deferred: false) }
+                        if !deferred.isEmpty {
+                            Text("稍后提醒").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted).padding(.top, 7)
+                            ForEach(deferred, id: \.id) { r in row(r, deferred: true) }
+                        }
+                    }
+                }
+            }
+            Rectangle().fill(divider).frame(height: 1)
+            HStack {
+                if demoMode {
+                    Label("每 30 分钟", systemImage: "timer").foregroundStyle(.white).font(.system(size: 13))
+                } else {
+                    Menu {
+                        Button("每 15 分钟") { setInterval(900) }
+                        Button("每 30 分钟") { setInterval(1800) }
+                        Button("每 60 分钟") { setInterval(3600) }
+                    } label: {
+                        Label("每 \(Int(interval / 60)) 分钟", systemImage: "timer")
+                    }.menuStyle(.borderlessButton).frame(maxWidth: 150)
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+                Button("暂停一小时", action: pause).buttonStyle(.plain).foregroundStyle(mint).font(.system(size: 12, weight: .medium))
+            }
+            Text(syncText + "  ·  08:00–22:00").foregroundStyle(muted).font(.system(size: 10))
+        }.padding(24)
+            .frame(width: 405, height: 493)
+            .background(RoundedRectangle(cornerRadius: 26).fill(ink))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
+            .preferredColorScheme(.dark)
+    }
+    func stat(_ label: String, count: Int, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Image(systemName: icon).foregroundStyle(tint).font(.system(size: 14, weight: .medium))
+            Text("\(count)").font(.system(size: 24, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+            Text(label).font(.system(size: 11)).foregroundStyle(muted)
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(surface, in: RoundedRectangle(cornerRadius: 14))
+    }
+    func row(_ r: Reminder, deferred: Bool) -> some View {
+        Button(action: { select(r) }) {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 4).fill(deferred ? Color.orange.opacity(0.65) : mint)
+                    .frame(width: 4, height: 33)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(r.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                    Text(r.category).font(.system(size: 11)).foregroundStyle(muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(surface, in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+}
+
 final class BubbleView: NSView {
     var onClick: (() -> Void)?
+    var onDragEnd: (() -> Void)?
     private var startMouse: NSPoint?
     private var startOrigin: NSPoint?
     private var didDrag = false
     var count = 0 { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.setFill(); dirtyRect.fill()
-        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 6, dy: 6))
-        NSColor(red: 0.15, green: 0.22, blue: 0.19, alpha: 1).setFill(); circle.fill()
-        NSColor(red: 0.56, green: 0.95, blue: 0.70, alpha: 1).setStroke(); circle.lineWidth = 2; circle.stroke()
-        let dot = "●" as NSString
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 24, weight: .medium), .foregroundColor: NSColor(red: 0.56, green: 0.95, blue: 0.70, alpha: 1)]
-        let size = dot.size(withAttributes: attrs)
-        dot.draw(at: NSPoint(x: (bounds.width-size.width)/2, y: (bounds.height-size.height)/2), withAttributes: attrs)
+        let b = bounds.insetBy(dx: 4, dy: 4)
+        let circle = NSBezierPath(ovalIn: b)
+        let gradient = NSGradient(starting: NSColor(red: 0.18, green: 0.31, blue: 0.26, alpha: 1), ending: NSColor(red: 0.07, green: 0.11, blue: 0.11, alpha: 1))
+        gradient?.draw(in: circle, angle: -50)
+        NSColor(red: 0.61, green: 0.96, blue: 0.78, alpha: 0.55).setStroke(); circle.lineWidth = 1.4; circle.stroke()
+        if let symbol = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "DotBubble") {
+            let config = NSImage.SymbolConfiguration(pointSize: 26, weight: .medium).applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(red: 0.60, green: 0.97, blue: 0.77, alpha: 1)]))
+            let icon = symbol.withSymbolConfiguration(config) ?? symbol
+            let iconSize: CGFloat = 29
+            icon.draw(in: NSRect(x: (bounds.width-iconSize)/2, y: (bounds.height-iconSize)/2, width: iconSize, height: iconSize))
+        }
         if count > 0 {
-            let badge = NSBezierPath(ovalIn: NSRect(x: 48, y: 48, width: 21, height: 21))
-            NSColor.systemOrange.setFill(); badge.fill()
+            let badge = NSBezierPath(ovalIn: NSRect(x: 44, y: 44, width: 18, height: 18))
+            NSColor(red: 0.60, green: 0.97, blue: 0.77, alpha: 1).setFill(); badge.fill()
             let number = String(min(count, 9)) as NSString
-            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.white]
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold), .foregroundColor: NSColor(red: 0.07, green: 0.11, blue: 0.11, alpha: 1)]
             let s = number.size(withAttributes: a)
-            number.draw(at: NSPoint(x: 58.5-s.width/2, y: 58.5-s.height/2), withAttributes: a)
+            number.draw(at: NSPoint(x: 53-s.width/2, y: 53-s.height/2), withAttributes: a)
         }
     }
     override func mouseDown(with event: NSEvent) { startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false }
@@ -114,7 +352,7 @@ final class BubbleView: NSView {
         if abs(dx)+abs(dy) > 5 { didDrag = true }
         if didDrag { window.setFrameOrigin(NSPoint(x: startOrigin.x+dx, y: startOrigin.y+dy)) }
     }
-    override func mouseUp(with event: NSEvent) { if !didDrag { onClick?() }; startMouse = nil; startOrigin = nil }
+    override func mouseUp(with event: NSEvent) { if !didDrag { onClick?() } else { onDragEnd?() }; startMouse = nil; startOrigin = nil }
 }
 
 final class DotApp: NSObject, NSApplicationDelegate {
@@ -127,22 +365,27 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var pausedUntil = Date.distantPast
     var timer: Timer?
     var nextPop = Date()
-    let interval: TimeInterval = 1800
-
+    var interval: TimeInterval {
+        get { let n = UserDefaults.standard.double(forKey: "popupInterval"); return [900,1800,3600].contains(n) ? n : 1800 }
+        set { UserDefaults.standard.set(newValue, forKey: "popupInterval"); nextPop = Date().addingTimeInterval(newValue) }
+    }
+    var mode: String = "closed"
+    var presentation = UUID()
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        orb = makePanel(rect: NSRect(x: area.maxX-90, y: area.minY+100, width: 72, height: 72))
-        orb.backgroundColor = .clear
-        orb.hasShadow = true
-        badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 72, height: 72))
-        badge.onClick = { [weak self] in self?.showNext(force: true) }
+        let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-78
+        let y = UserDefaults.standard.object(forKey: "orbY") as? Double ?? area.minY+94
+        orb = makePanel(rect: NSRect(x: min(max(x, area.minX), area.maxX-64), y: min(max(y, area.minY), area.maxY-64), width: 64, height: 64))
+        badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+        badge.onClick = { [weak self] in self?.toggle() }
+        badge.onDragEnd = { [weak self] in self?.savePosition() }
         orb.contentView = badge
         orb.orderFrontRegardless()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "●"
+        item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "DotBubble")
         let menu = NSMenu()
-        menu.addItem(withTitle: "查看提醒", action: #selector(openNext), keyEquivalent: "")
+        menu.addItem(withTitle: "打开全部待办", action: #selector(openDashboard), keyEquivalent: "")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
         menu.addItem(withTitle: "打开 ChatGPT", action: #selector(openChat), keyEquivalent: "")
@@ -151,91 +394,110 @@ final class DotApp: NSObject, NSApplicationDelegate {
         for menuItem in menu.items { menuItem.target = self }
         item.menu = menu
         refresh()
+        if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(timer!, forMode: .common)
     }
+    func savePosition() {
+        UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
+        UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
+        if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
+    }
     func makePanel(rect: NSRect) -> BubbleWindow {
         let w = BubbleWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isFloatingPanel = true
-        w.level = .floating
+        w.isFloatingPanel = true; w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         w.hidesOnDeactivate = false; w.isOpaque = false; w.isReleasedWhenClosed = false
-        w.isExcludedFromWindowsMenu = true
+        w.isExcludedFromWindowsMenu = true; w.backgroundColor = .clear; w.hasShadow = true
         return w
     }
     func refresh() {
+        let previous = inbox.reminders
         inbox.reload(); badge.count = inbox.pending().count
+        if previous != inbox.reminders {
+            if mode == "dashboard" { openDashboard() }
+            else if let r = active, !inbox.reminders.contains(where: { $0.id == r.id }) { dismiss() }
+        }
         let hour = Calendar.current.component(.hour, from: Date())
         guard Date() >= pausedUntil, hour >= 8, hour < 22, Date() >= nextPop, card == nil else { return }
-        if let r = inbox.next() { show(r); nextPop = Date().addingTimeInterval(interval) }
+        if let r = inbox.next() { show(r, automatic: true); nextPop = Date().addingTimeInterval(interval) }
     }
-    @objc func openNext() { showNext(force: true) }
-    func showNext(force: Bool) {
+    func syncText() -> String {
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: AppPaths.feed.path), let modified = attrs[.modificationDate] as? Date {
+            return "数据更新 " + modified.formatted(.dateTime.hour().minute())
+        }
+        return "等待首次同步"
+    }
+    func toggle() {
         inbox.reload()
-        if card != nil { dismiss(); return }
-        if let r = inbox.next(minimumRepeat: 120) ?? inbox.pending().first { show(r) } else { show(nil) }
+        if card != nil { dismiss() } else { openDashboard() }
     }
-    func label(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
-        let l = NSTextField(wrappingLabelWithString: text)
-        l.font = font; l.textColor = color; l.maximumNumberOfLines = 4
-        return l
-    }
-    func show(_ r: Reminder?) {
-        dismiss(); active = r
-        let width: CGFloat = 340, height: CGFloat = 212
+    func position(width: CGFloat, height: CGFloat) -> NSRect {
         let area = orb.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let x = min(max(area.minX+12, orb.frame.maxX-width), area.maxX-width-12)
         let above = orb.frame.maxY+12
         let y = above+height <= area.maxY ? above : max(area.minY+12, orb.frame.minY-height-12)
-        let w = makePanel(rect: NSRect(x: x, y: y, width: width, height: height))
-        w.backgroundColor = .clear; w.hasShadow = true
-        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        background.material = .hudWindow; background.blendingMode = .behindWindow; background.state = .active
-        background.wantsLayer = true; background.layer?.cornerRadius = 20; background.layer?.masksToBounds = true
-        w.contentView = background
-        let kicker = label("●  DOTBUBBLE   /   " + (r?.category ?? "稍后见"), font: .systemFont(ofSize: 11, weight: .semibold), color: .systemGreen)
-        let heading = label(r?.title ?? "现在没有待处理的提醒", font: .systemFont(ofSize: 18, weight: .semibold))
-        heading.maximumNumberOfLines = 2
-        let body = label(r?.body ?? "有新事项的时候，我再来提醒你。", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
-        body.maximumNumberOfLines = 3
-        let close = NSButton(title: "×", target: self, action: #selector(dismissAction)); close.isBordered = false
-        let row = NSStackView(views: (r == nil || r?.id == "receipt") ? [button("知道了", #selector(dismissAction))] : [button("已处理", #selector(complete)), button("30 分钟后", #selector(snooze)), button("请 Dot 帮忙", #selector(openReminder))])
-        row.orientation = .horizontal; row.spacing = 6; row.distribution = .fillProportionally
-        for v in [kicker, heading, body, row, close] { v.translatesAutoresizingMaskIntoConstraints = false; background.addSubview(v) }
-        NSLayoutConstraint.activate([
-            kicker.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 18), kicker.topAnchor.constraint(equalTo: background.topAnchor, constant: 17),
-            close.topAnchor.constraint(equalTo: background.topAnchor, constant: 12), close.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -13),
-            heading.leadingAnchor.constraint(equalTo: kicker.leadingAnchor), heading.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -18), heading.topAnchor.constraint(equalTo: kicker.bottomAnchor, constant: 11),
-            body.leadingAnchor.constraint(equalTo: kicker.leadingAnchor), body.trailingAnchor.constraint(equalTo: heading.trailingAnchor), body.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 8),
-            row.leadingAnchor.constraint(equalTo: kicker.leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: heading.trailingAnchor), row.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -16)
-        ])
-        card = w; w.alphaValue = 0; w.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; w.animator().alphaValue = 1 }
-        if let r, r.id != "receipt" { inbox.shown(r.id) }
-        DispatchQueue.main.asyncAfter(deadline: .now()+70) { [weak self, weak w] in
-            if let w, self?.card === w { self?.dismiss() }
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+    func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, automatic: Bool) {
+        let fresh = card == nil
+        let w = card ?? makePanel(rect: position(width: width, height: height))
+        let epoch = UUID()
+        presentation = epoch
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0,y: 0,width: width,height: height)
+        w.setFrame(position(width: width, height: height), display: false)
+        w.contentView = host
+        card = w
+        if fresh {
+            w.alphaValue = 0; w.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; w.animator().alphaValue = 1 }
+        } else {
+            w.alphaValue = 1; w.orderFrontRegardless()
+        }
+        if automatic {
+            DispatchQueue.main.asyncAfter(deadline: .now()+70) { [weak self] in
+                if self?.presentation == epoch { self?.dismiss() }
+            }
         }
     }
-    func button(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action); b.bezelStyle = .rounded; b.controlSize = .small; return b
+    func show(_ r: Reminder?, automatic: Bool) {
+        active = r; mode = "detail"
+        let list = inbox.pending()
+        let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
+        let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: inbox.pendingHelpIDs().contains(r?.id ?? ""),
+            openInbox: { [weak self] in self?.openDashboard() }, close: { [weak self] in self?.dismiss() },
+            done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
+            request: { [weak self] in self?.requestHelp() }, next: { [weak self] in self?.nextReminder() })
+        render(view, width: 372, height: 335, automatic: automatic)
+        if let r { inbox.shown(r.id) }
     }
-    func dismiss() { card?.orderOut(nil); card = nil; active = nil }
-    @objc func dismissAction() { dismiss() }
-    @objc func complete() { if let r = active { inbox.complete(r.id) }; dismiss(); badge.count = inbox.pending().count }
-    @objc func snooze() { if let r = active { inbox.snooze(r.id) }; dismiss(); badge.count = inbox.pending().count }
-    @objc func openReminder() {
-        guard let r = active else { openChat(); dismiss(); return }
+    @objc func openDashboard() {
+        inbox.reload(); active = nil; mode = "dashboard"
+        let ready = inbox.pending()
+        let deferred = inbox.reminders.filter { !inbox.state.completed.contains($0.id) && (inbox.state.snoozed[$0.id] ?? .distantPast) > Date() }
+        let count = inbox.reminders.filter { inbox.state.completed.contains($0.id) }.count
+        let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, syncText: syncText(), interval: interval,
+            select: { [weak self] r in self?.show(r, automatic: false) },
+            setInterval: { [weak self] seconds in self?.interval = seconds; self?.openDashboard() },
+            pause: { [weak self] in self?.pause() }, close: { [weak self] in self?.dismiss() })
+        render(view, width: 405, height: 493, automatic: false)
+    }
+    func nextReminder() {
+        let list = inbox.pending()
+        guard !list.isEmpty else { show(nil, automatic: false); return }
+        let i = list.firstIndex(where: { $0.id == active?.id }) ?? -1
+        show(list[(i+1) % list.count], automatic: false)
+    }
+    func dismiss() { presentation = UUID(); card?.orderOut(nil); card = nil; active = nil; mode = "closed" }
+    func complete() { if let r = active { inbox.complete(r.id) }; badge.count = inbox.pending().count; openDashboard() }
+    func snooze(_ seconds: TimeInterval) { if let r = active { inbox.snooze(r.id, seconds: seconds) }; badge.count = inbox.pending().count; openDashboard() }
+    func requestHelp() {
+        guard let r = active, !inbox.pendingHelpIDs().contains(r.id) else { return }
         do {
             try inbox.requestHelp(r)
-            inbox.snooze(r.id, seconds: 3600)
-            dismiss()
-            badge.count = inbox.pending().count
-            let receipt = Reminder(id: "receipt", title: "收到，已加入协助队列", body: "连接的助手将在下次同步时查看。没有自动发送任何邮件。", category: "请求已记录")
-            show(receipt)
-            DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in if self?.active?.id == "receipt" { self?.dismiss() } }
-        } catch {
-            let alert = NSAlert(); alert.messageText = "无法记录协助请求"; alert.informativeText = error.localizedDescription; alert.runModal()
-        }
+            show(r, automatic: false)
+        } catch { let alert = NSAlert(); alert.messageText = "无法记录协助请求"; alert.informativeText = error.localizedDescription; alert.runModal() }
     }
     @objc func openChat() { if let url = URL(string: "https://chatgpt.com/") { NSWorkspace.shared.open(url) } }
     @objc func pause() { pausedUntil = Date().addingTimeInterval(3600); dismiss() }
@@ -243,7 +505,31 @@ final class DotApp: NSObject, NSApplicationDelegate {
     @objc func quit() { NSApplication.shared.terminate(nil) }
 }
 
-if CommandLine.arguments.contains("--self-test") {
+@MainActor
+func renderSampleViews(to folder: URL) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func write<V: View>(_ view: V, named name: String) throws {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let cgImage = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: folder.appendingPathComponent(name))
+    }
+    let sample = Reminder(id: "sample-1", title: "今天的学习计划完成了吗？", body: "留出 20 分钟整理笔记，或者让你的助手帮你梳理下一步。", category: "学习")
+    let later = Reminder(id: "sample-2", title: "确认明天的会议安排", body: "打开日程，检查时间和地点。", category: "日程")
+    let mail = Reminder(id: "sample-3", title: "有一封邮件需要回复", body: "可以先请助手拟一份回复，再决定是否发送。", category: "邮件")
+    let blank: () -> Void = {}
+    try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
+        openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank), named: "card.png")
+    try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
+        select: { _ in }, setInterval: { _ in }, pause: blank, close: blank), named: "inbox.png")
+}
+if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 < CommandLine.arguments.count {
+    try MainActor.assumeIsolated {
+        try renderSampleViews(to: URL(fileURLWithPath: CommandLine.arguments[index+1], isDirectory: true))
+    }
+} else if CommandLine.arguments.contains("--self-test") {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dotbubble-test-" + UUID().uuidString)
     setenv("DOTBUBBLE_HOME", dir.path, 1)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -258,6 +544,8 @@ if CommandLine.arguments.contains("--self-test") {
     inbox.snooze("b", seconds: 60); precondition(inbox.pending().map(\.id) == ["a"])
     inbox.complete("a"); precondition(Inbox().pending().isEmpty)
     try inbox.requestHelp(b)
+    try inbox.requestHelp(b)
+    precondition(Inbox().pendingHelpIDs() == ["b"])
     let requestFiles = try FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)
     precondition(requestFiles.count == 1)
     print("PASS: ordering, deduplication, cooldown, snooze, persistence, help queue")

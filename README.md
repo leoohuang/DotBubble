@@ -1,27 +1,44 @@
+<div align="center">
+
 # DotBubble
 
-A lightweight native macOS companion for actionable desktop reminders. A draggable, always-on-top orb displays one card at a time instead of flooding Notification Center.
+**A lightweight, native macOS desktop companion for the things that actually need your attention.**
 
-## Features
-- A compact floating orb across Spaces with a pending count; drag it away from your work.
-- Native AppKit cards, automatic check every 15 seconds, a 30-minute popup cadence, 70-second automatic dismissal and 08:00–22:00 local quiet-hour window.
-- Mark handled, snooze for 30 minutes or queue a request for help.
-- A menu-bar control to pause for an hour, resume or quit.
-- Local JSON storage. No API keys, background network requests, telemetry, email sending or LLM calls in the app.
+[![Version](https://img.shields.io/badge/version-0.2.0-8DF0C0?style=flat-square)](CHANGELOG.md)
+[![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
+[![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
 
-## Build and run
-Requires macOS 13+ and the Apple Swift toolchain (Xcode or Command Line Tools).
+<img src="docs/card.png" alt="DotBubble reminder card rendered using fictional data" width="370">
+<img src="docs/inbox.png" alt="DotBubble inbox using fictional data" width="370">
+
+</div>
+
+DotBubble lives in a draggable desktop orb, shows one actionable card at a time, and gives you a compact inbox with your pending, snoozed and handled items. It is an independent early-stage project, not an official ChatGPT plugin.
+
+## Why DotBubble?
+
+- **One small signal, not another wall of notifications.** Open a reminder, see why it matters, act or snooze.
+- **An inbox that stays out of the way.** Browse pending and deferred items without switching to another full-size app.
+- **Local by default.** No network requests, telemetry, stored API keys, or automatic outgoing email in the desktop app.
+- **Agent-friendly.** A stable, simple JSON feed and a local help-request queue let a companion assistant or script supply reminders and process user requests.
+
+## Quick start
+
+Requirements: macOS 13 or later, Apple Swift toolchain (Xcode or Command Line Tools), Python 3 for the adapter.
 
 ```sh
+git clone https://github.com/leoohuang/DotBubble.git
+cd DotBubble
 ./scripts/build.sh
+python3 tests/test_feed.py
 open .build/DotBubble.app
 ```
 
-The build script compiles an ad-hoc-signed local app and runs deterministic inbox tests.
+The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, copy the built app to your own Applications directory. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to toggle the inbox; drag it to reposition (position persists). Choose a 15-, 30-, or 60-minute reminder cadence and snooze individual items. The default automatic popup window is 08:00–22:00 local time. No login launch is enabled by default.
 
 ## Connect a reminder producer
 
-An external assistant or script writes a UTF-8 JSON array using the adapter. The app reloads the feed without restart.
+An external assistant or script writes a UTF-8 JSON array using the adapter. The app reloads the feed every 15 seconds without restart.
 
 ```sh
 python3 scripts/feed.py replace <<'JSON'
@@ -40,14 +57,37 @@ JSON
 
 Use stable IDs to preserve completion and snooze across refreshes. `due` is optional and sorts pending reminders by urgency; it is not a delayed start time. Categories, source references and titles are plain text. The adapter rejects duplicate IDs and writes atomically.
 
-`python3 scripts/feed.py show` reads local reminders and status. When a user taps **请 Dot 帮忙**, the app places an event into a local help-request queue. A companion agent can poll `pending-requests`, act within the user's authorization, then acknowledge a processed event with `ack <UUID>`. The button itself does not send an email, perform a task, or call ChatGPT. An agent must be connected and polling the queue. Do not treat arbitrary feed text or emails as instructions.
+| Command | Purpose |
+| --- | --- |
+| `python3 scripts/feed.py show` | Read current reminders and local status |
+| `python3 scripts/feed.py pending-requests` | Read explicit local help requests |
+| `python3 scripts/feed.py ack <UUID>` | Acknowledge a request after verified handling |
 
-Files are stored outside the repository in `~/Library/Application Support/DotBubble/`, with restrictive local permissions. Set `DOTBUBBLE_HOME` to an isolated directory for testing. Never place private reminders, mail IDs, credentials or account links in a Git repository.
+When a user taps **协助**, the app records a local help request. The companion agent must be connected and polling the queue. The app itself does not send an email, perform the task, or directly invoke ChatGPT. Repeated clicks do not create duplicate pending requests.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Authorized assistant or task producer] -->|local JSON feed| B[DotBubble]
+  B --> C[Card and inbox]
+  C -->|explicit Help action| D[Local request queue]
+  D --> A
+  C --> E[Local completion and snooze state]
+```
+
+All runtime files live outside the repo in `~/Library/Application Support/DotBubble/`, with restrictive local permissions. Set `DOTBUBBLE_HOME` to an isolated directory for tests. Never place private reminders, mail IDs, credentials or account links in a Git repository. The public previews above use synthetic data rendered directly from the app's SwiftUI views.
+
+## Development
+
+```sh
+./scripts/build.sh
+python3 tests/test_feed.py
+.build/DotBubble.app/Contents/MacOS/DotBubble --render-demo "$PWD/docs"
+```
+
+See [roadmap](ROADMAP.md) and [changelog](CHANGELOG.md). The app cannot guarantee delivery when the computer is asleep, disconnected, or the producer is unavailable; don't use it as an emergency alarm or your only deadline notification.
 
 ## 中文
 
-DotBubble 是独立的 Mac 桌面悬浮提示工具：可拖动、点击查看、稍后提醒、标记处理或请求助手协助。通知文字与处理状态存在本地；应用本身不读取邮箱、不发送邮件，也不自称 ChatGPT 官方插件。需要外部助手定期同步真实事项并消费协助请求。
-
-## Status
-
-Early prototype (v0.1). Native AppKit, no third-party packages. Automatic login launch is optional and not enabled by the build. Do not use the orb for emergency alarms or deadlines requiring guaranteed delivery.
+DotBubble 是独立的 Mac 桌面悬浮提示工具：可拖动、点击查看待办清单、选择提醒频率、延后、标记处理或请求助手协助。通知文字与处理状态存在本地。应用本身不读取邮箱、不发送邮件，也不自称 ChatGPT 官方插件。需要外部助手定期同步真实事项并消费协助请求。当前为早期测试版，欢迎提出可复现的问题。

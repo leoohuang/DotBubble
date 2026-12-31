@@ -1,0 +1,40 @@
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "feed.py"
+class FeedTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.temp.name)
+        self.env = dict(os.environ, DOTBUBBLE_HOME=str(self.root))
+    def tearDown(self):
+        self.temp.cleanup()
+    def run_feed(self, *args, data=None):
+        return subprocess.run([sys.executable, str(SCRIPT), *args], input=data, text=True, capture_output=True, env=self.env)
+    def test_roundtrip(self):
+        items = [{"id":"synthetic","title":"Test","body":"A reminder","category":"Test","due":"2027-01-03T00:00:00Z"}]
+        self.assertEqual(self.run_feed("replace",data=json.dumps(items)).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],items)
+        self.assertEqual(self.root.joinpath("reminders.json").stat().st_mode & 0o777, 0o600)
+    def test_invalid_input_does_not_replace_valid_feed(self):
+        items=[{"id":"test","title":"Example","body":"Example"}]
+        self.assertEqual(self.run_feed("replace",data=json.dumps(items)).returncode,0)
+        self.assertNotEqual(self.run_feed("replace",data=json.dumps(items+items)).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],items)
+    def test_requests(self):
+        import uuid
+        req_id=str(uuid.uuid4())
+        directory=self.root/"requests"
+        directory.mkdir()
+        (directory/(req_id+".json")).write_text(json.dumps({"id": req_id,"reminderID":"example"}))
+        self.assertEqual(len(json.loads(self.run_feed("pending-requests").stdout)),1)
+        self.assertEqual(self.run_feed("ack",req_id).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("pending-requests").stdout),[])
+        self.assertTrue((self.root/"handled"/(req_id+".json")).is_file())
+if __name__=="__main__": unittest.main()
