@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0 — Livelier tiny companion
+- Added subtle randomized idle blink, glance and bob poses; respects Reduce Motion, avoids interrupting a drag and keeps the orb in place.
+- A shuffled local phrase list gives the robot occasional small talk about every 1–2 minutes; it never creates or marks a real reminder or claims a real event.
+- Added 1/3/5/10 minute reminder options, new 3-minute default, fair least-recently-shown rotation, repeat cooldown based on cadence and 40-second minimum speech gap. Existing quiet hours and pause remain.
+- Separate idle motion and chatter switches; all regression tests and cadence tests pass.
+
 ## 0.13.1 — Direct orb mouse handling
 - Draw the compact robot face directly in its native mouse-receiving view; explicitly accept the first mouse click when another app is active.
 - Distinguish tap from drag, show hand cursor, update the window position through mouse-up and persist the final clamped location. Added drag-coordinate tests.

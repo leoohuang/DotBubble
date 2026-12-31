@@ -52,4 +52,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 11. v0.13.0 — quiet companion mode in response to user feedback; small idle face and transient one-line speech.
 
+12. v0.14.0 — livelier quiet companion with idle motion, occasional non-task chatter, and frequent task rotation per user feedback.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

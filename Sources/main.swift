@@ -55,13 +55,15 @@ struct HelpRequest: Codable {
     let createdAt: Date
 }
 struct NotificationPreferences: Equatable {
-    var interval: Int = 30
+    var interval: Int = 3
     var activeStart: Int = 8
     var activeEnd: Int = 22
     var popupSeconds: Int = 15
     var automatic: Bool = true
     var appearance: String = "dark"
-    static let intervals = [15, 30, 60, 120]
+    var chatter: Bool = true
+    var idleMotion: Bool = true
+    static let intervals = [1, 3, 5, 10, 15, 30, 60, 120]
     static let durations = [10, 15, 30]
     static func allowed(hour: Int, start: Int, end: Int) -> Bool {
         if start == end { return true }
@@ -72,16 +74,19 @@ struct NotificationPreferences: Equatable {
         let start = defaults.object(forKey: "activeStart") as? Int ?? 8
         let end = defaults.object(forKey: "activeEnd") as? Int ?? 22
         let duration = defaults.object(forKey: "popupSeconds") as? Int ?? 15
-        return NotificationPreferences(interval: intervals.contains(interval) ? interval : 30,
+        return NotificationPreferences(interval: intervals.contains(interval) ? interval : 3,
             activeStart: (0...23).contains(start) ? start : 8, activeEnd: (0...23).contains(end) ? end : 22,
             popupSeconds: durations.contains(duration) ? duration : 15,
             automatic: defaults.object(forKey: "automaticPopups") as? Bool ?? true,
-            appearance: ["dark","light","system"].contains(defaults.string(forKey: "appearance") ?? "") ? defaults.string(forKey: "appearance")! : "dark")
+            appearance: ["dark","light","system"].contains(defaults.string(forKey: "appearance") ?? "") ? defaults.string(forKey: "appearance")! : "dark",
+            chatter: defaults.object(forKey: "companionChatter") as? Bool ?? true,
+            idleMotion: defaults.object(forKey: "companionIdleMotion") as? Bool ?? true)
     }
     func save(_ defaults: UserDefaults = .standard) {
         defaults.set(interval * 60, forKey: "popupInterval")
         defaults.set(activeStart, forKey: "activeStart"); defaults.set(activeEnd, forKey: "activeEnd")
         defaults.set(popupSeconds, forKey: "popupSeconds"); defaults.set(automatic, forKey: "automaticPopups"); defaults.set(appearance, forKey: "appearance")
+        defaults.set(chatter, forKey: "companionChatter"); defaults.set(idleMotion, forKey: "companionIdleMotion")
     }
     var windowLabel: String {
         if !automatic { return "仅手动打开" }
@@ -89,6 +94,25 @@ struct NotificationPreferences: Equatable {
         return String(format: "%02d:00–%02d:00", activeStart, activeEnd)
     }
 }
+enum CompanionPolicy {
+    static func repeatGap(for intervalMinutes: Int) -> TimeInterval { TimeInterval(max(2,intervalMinutes*2)*60) }
+    static let minimumSpeechGap: TimeInterval = 40
+    static let chatterRange: ClosedRange<Double> = 65...135
+    static let lines = [
+        "我偷偷伸个懒腰，再陪你一会儿。",
+        "嘿，我还在这儿呢。",
+        "小机器人探个头。",
+        "嗯……再发一小会儿呆。",
+        "我转转眼睛，继续待机！",
+        "有需要就叫我，我在旁边。",
+        "偶尔喝口水，也挺不错。",
+        "小小休息一下也没关系。",
+        "今天的我，正在角落里营业。",
+        "我来露个面，嘻嘻。"
+    ]
+    static func maySpeak(now: Date,last: Date) -> Bool { now.timeIntervalSince(last) >= minimumSpeechGap }
+}
+enum OrbPose: CaseIterable { case normal, blink, glanceLeft, glanceRight, bob }
 struct SyncHeartbeat: Codable, Equatable {
     let checkedAt: Date
     let status: String
@@ -248,6 +272,14 @@ final class Inbox {
     }
     func next(now: Date = Date(), minimumRepeat: TimeInterval = 3600) -> Reminder? {
         pending(now: now).first { (state.lastShown[$0.id] ?? .distantPast).addingTimeInterval(minimumRepeat) <= now }
+    }
+    func nextCompanion(now: Date = Date(),minimumRepeat: TimeInterval) -> Reminder? {
+        // Pending order breaks ties; rotate by least recently shown to avoid starving lower-priority tasks.
+        let eligible = pending(now:now).filter { (state.lastShown[$0.id] ?? .distantPast).addingTimeInterval(minimumRepeat) <= now }
+        return eligible.enumerated().min {
+            let a = state.lastShown[$0.element.id] ?? .distantPast, b = state.lastShown[$1.element.id] ?? .distantPast
+            return a == b ? $0.offset < $1.offset : a < b
+        }?.element
     }
     @discardableResult
     func save() -> Bool {
@@ -695,10 +727,9 @@ struct InboxDashboard: View {
                     Label("每 30 分钟", systemImage: "timer").foregroundStyle(textColor).font(.system(size: 13))
                 } else {
                     Menu {
-                        Button("每 15 分钟") { setInterval(900) }
-                        Button("每 30 分钟") { setInterval(1800) }
-                        Button("每 60 分钟") { setInterval(3600) }
-                        Button("每 120 分钟") { setInterval(7200) }
+                        ForEach(NotificationPreferences.intervals,id:\.self) { minutes in
+                            Button("每 \(minutes) 分钟") { setInterval(TimeInterval(minutes*60)) }
+                        }
                     } label: {
                         Label("每 \(Int(interval / 60)) 分钟", systemImage: "timer")
                     }.menuStyle(.borderlessButton).frame(maxWidth: 150)
@@ -769,8 +800,8 @@ struct SettingsDashboard: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text("提醒间隔").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
                 Picker("提醒间隔", selection: $preferences.interval) {
-                    ForEach(NotificationPreferences.intervals, id: \.self) { Text("\($0) 分钟").tag($0) }
-                }.pickerStyle(.segmented).labelsHidden()
+                    ForEach(NotificationPreferences.intervals, id: \.self) { Text("每 \($0) 分钟").tag($0) }
+                }.labelsHidden().frame(maxWidth:.infinity,alignment:.leading)
                 Text("每日允许弹出的时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted)
                 HStack {
                     Picker("开始", selection: $preferences.activeStart) { ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) } }
@@ -782,6 +813,11 @@ struct SettingsDashboard: View {
                     ForEach(NotificationPreferences.durations, id: \.self) { Text("\($0) 秒").tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
             }.padding(14).background(surface, in: RoundedRectangle(cornerRadius: 13))
+            VStack(alignment:.leading,spacing:9) {
+                Toggle("偶尔自言自语",isOn:$preferences.chatter).toggleStyle(.switch).font(.system(size:12))
+                Toggle("闲时眨眼、动一动",isOn:$preferences.idleMotion).toggleStyle(.switch).font(.system(size:12))
+                Text("闲聊与真实任务分开，不会创建或改变待办。").font(.system(size:10)).foregroundStyle(muted)
+            }
             HStack {
                 Text("界面外观").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
                 Spacer()
@@ -808,7 +844,7 @@ struct SettingsDashboard: View {
             }.padding(9).background(surface, in: RoundedRectangle(cornerRadius: 9))
             Spacer(minLength: 0)
             Button("保存设置") { save(preferences) }.buttonStyle(DotButtonStyle(primary: true))
-        }.padding(24).frame(width: 405,height: 565)
+        }.padding(24).frame(width: 405,height: 620)
         .background(RoundedRectangle(cornerRadius: 26).fill(ink))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
     }
@@ -1025,6 +1061,8 @@ final class BubbleView: NSView {
     private var didDrag = false
     var count = 0 { didSet { setAccessibilityLabel("DotBubble，\(count) 项待办") } }
     var speaking = false { didSet { needsDisplay = true } }
+    var pose: OrbPose = .normal { didSet { needsDisplay = true } }
+    var isInteracting: Bool { startMouse != nil }
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true); setAccessibilityRole(.button)
@@ -1039,7 +1077,7 @@ final class BubbleView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func resetCursorRects() { addCursorRect(bounds,cursor:.openHand) }
     override func draw(_ dirtyRect: NSRect) {
-        let b = bounds.insetBy(dx:3,dy:3)
+        let b = bounds.insetBy(dx:3,dy:3).offsetBy(dx:0,dy:pose == .bob && !speaking ? 1.8 : 0)
         let circle = NSBezierPath(ovalIn:b)
         let top = NSColor(srgbRed:0.20,green:0.36,blue:0.30,alpha:1)
         let bottom = NSColor(srgbRed:0.055,green:0.12,blue:0.11,alpha:1)
@@ -1047,8 +1085,11 @@ final class BubbleView: NSView {
         let green = NSColor(srgbRed:0.60,green:0.96,blue:0.78,alpha:speaking ? 0.95 : 0.45)
         green.setStroke(); circle.lineWidth=1.2; circle.stroke()
         NSColor(srgbRed:0.68,green:0.99,blue:0.83,alpha:1).setFill()
+        let glance: CGFloat = pose == .glanceLeft ? -2.7 : pose == .glanceRight ? 2.7 : 0
         for offset in [-5.75,5.75] {
-            NSBezierPath(roundedRect:NSRect(x:b.midX+offset-2.25,y:b.midY,width:4.5,height:7),xRadius:2.25,yRadius:2.25).fill()
+            let blink = pose == .blink && !speaking
+            let eye = NSRect(x:b.midX+offset-2.25+glance,y:b.midY+(blink ? 3 : 0),width:4.5,height:blink ? 1.6 : 7)
+            NSBezierPath(roundedRect:eye,xRadius:2.25,yRadius:blink ? 0.8 : 2.25).fill()
         }
         let mouthY=b.midY-5
         if speaking {
@@ -1060,6 +1101,7 @@ final class BubbleView: NSView {
         }
     }
     override func mouseDown(with event: NSEvent) {
+        pose = .normal
         startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false
         NSCursor.closedHand.set()
     }
@@ -1093,6 +1135,11 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     var preferences = NotificationPreferences.load()
     var timer: Timer?
+    var idleTimer: Timer?
+    var lastSpeechAt = Date.distantPast
+    var nextChatter = Date().addingTimeInterval(35)
+    var chatterBag = [String]()
+    var lastChatter = ""
     var nextPop: Date {
         get { UserDefaults.standard.object(forKey: "nextPop") as? Date ?? .distantPast }
         set { UserDefaults.standard.set(newValue, forKey: "nextPop") }
@@ -1119,6 +1166,12 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var presentation = UUID()
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--lively-start") {
+            preferences.interval = 3; preferences.automatic = true
+            preferences.chatter = true; preferences.idleMotion = true; preferences.save()
+            nextPop = Date().addingTimeInterval(20)
+            nextChatter = Date().addingTimeInterval(40)
+        }
         applyAppearance()
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-62
@@ -1153,8 +1206,31 @@ final class DotApp: NSObject, NSApplicationDelegate {
         refresh()
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wakeFromSleep), name: NSWorkspace.didWakeNotification, object: nil)
-        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(timer!, forMode: .common)
+        scheduleIdlePose(after:4)
+    }
+    func scheduleIdlePose(after seconds: TimeInterval = Double.random(in: 8...22)) {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval:seconds,repeats:false) { [weak self] _ in
+            guard let self else { return }
+            if self.preferences.idleMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion &&
+                self.mode == "closed" && !self.badge.isInteracting {
+                let pose: OrbPose = [.blink,.blink,.glanceLeft,.glanceRight,.bob].randomElement() ?? .blink
+                self.badge.pose = pose
+                DispatchQueue.main.asyncAfter(deadline:.now()+(pose == .blink ? 0.20 : 0.75)) { [weak self] in self?.badge.pose = .normal }
+            }
+            self.scheduleIdlePose()
+        }
+        if let idleTimer { RunLoop.main.add(idleTimer,forMode:.common) }
+    }
+    func nextChatterLine() -> String {
+        if chatterBag.isEmpty {
+            chatterBag = CompanionPolicy.lines.shuffled()
+            if chatterBag.last == lastChatter && chatterBag.count > 1 { chatterBag.swapAt(0,chatterBag.count-1) }
+        }
+        let line = chatterBag.popLast() ?? "我在这儿。"
+        lastChatter = line; return line
     }
     func savePosition() {
         guard orb != nil else { return }
@@ -1169,11 +1245,12 @@ final class DotApp: NSObject, NSApplicationDelegate {
     @objc func wakeFromSleep() {
         // Resume calmly; never replay a backlog of missed notifications.
         nextPop = max(nextPop, Date().addingTimeInterval(30))
+        nextChatter = Date().addingTimeInterval(Double.random(in: CompanionPolicy.chatterRange))
         savePosition()
         refresh()
     }
     func applicationWillTerminate(_ notification: Notification) {
-        timer?.invalidate()
+        timer?.invalidate(); idleTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
@@ -1202,9 +1279,20 @@ final class DotApp: NSObject, NSApplicationDelegate {
                 show(actual, automatic: false, recordShown: false)
             }
         }
-        let hour = Calendar.current.component(.hour, from: Date())
-        guard preferences.automatic, Date() >= pausedUntil, NotificationPreferences.allowed(hour: hour, start: preferences.activeStart, end: preferences.activeEnd), Date() >= nextPop, card == nil else { return }
-        if let r = inbox.next() { show(r, automatic: true); nextPop = Date().addingTimeInterval(interval) }
+        let now = Date(), hour = Calendar.current.component(.hour,from:now)
+        guard preferences.automatic, now >= pausedUntil,
+            NotificationPreferences.allowed(hour:hour,start:preferences.activeStart,end:preferences.activeEnd),
+            card == nil, !badge.isInteracting, CompanionPolicy.maySpeak(now:now,last:lastSpeechAt) else { return }
+        if now >= nextPop,
+           let r = inbox.nextCompanion(now:now,minimumRepeat:CompanionPolicy.repeatGap(for:preferences.interval)) {
+            show(r,automatic:true); nextPop = now.addingTimeInterval(interval)
+            nextChatter = now.addingTimeInterval(Double.random(in:CompanionPolicy.chatterRange))
+        } else if preferences.chatter && now >= nextChatter {
+            let line = nextChatterLine()
+            let sample = Reminder(id:"companion-chatter",title:line,body:"",category:"陪伴")
+            showSpeech(sample,recordShown:false,preview:true)
+            nextChatter = now.addingTimeInterval(Double.random(in:CompanionPolicy.chatterRange))
+        }
     }
     func syncText() -> String {
         return inbox.syncLabel()
@@ -1266,6 +1354,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
     func showSpeech(_ r: Reminder, recordShown: Bool, preview: Bool = false) {
         active = preview ? nil : r
         mode = "speech"; detailWasAutomatic = true
+        lastSpeechAt = Date(); badge.pose = .normal
         let area = PanelPlacement.closest(NSPoint(x: orb.frame.midX,y: orb.frame.midY),areas:NSScreen.screens.map(\.visibleFrame))
         let placement = PanelPlacement.speech(near:orb.frame,width:254,height:76,area:area)
         let view = SpeechBubble(text:r.speechText,tail:placement.tail,anchor:placement.anchor,width:placement.rect.width,height:placement.rect.height,
@@ -1359,7 +1448,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             save: { [weak self] p in self?.preferences = p; p.save(); self?.applyAppearance(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
             pauseFor: { [weak self] seconds in self?.pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantPast; self?.openSettings() },
             back: { [weak self] in self?.openDashboard() })
-        render(view, width: 405, height: 565, automatic: false)
+        render(view, width: 405, height: 620, automatic: false)
     }
     func openHistory() {
         active = nil; mode = "history"
@@ -1456,7 +1545,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(legacy.category == "提醒" && legacy.priorityValue == 1)
     let inbox = Inbox()
     precondition(inbox.pending().map(\.id) == ["a","b"])
-    inbox.shown("a"); precondition(inbox.next()?.id == "b")
+    inbox.shown("a"); precondition(inbox.next()?.id == "b"); precondition(inbox.nextCompanion(minimumRepeat:360)?.id == "b")
     inbox.snooze("b", seconds: 60); precondition(inbox.pending().map(\.id) == ["a"])
     inbox.complete("a"); precondition(Inbox().pending().isEmpty)
     try inbox.requestHelp(b)
@@ -1480,6 +1569,11 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    precondition(CompanionPolicy.repeatGap(for:3) == 360)
+    precondition(CompanionPolicy.repeatGap(for:1) == 120)
+    precondition(CompanionPolicy.maySpeak(now:Date(timeIntervalSince1970:100),last:Date(timeIntervalSince1970:50)))
+    precondition(!CompanionPolicy.maySpeak(now:Date(timeIntervalSince1970:100),last:Date(timeIntervalSince1970:70)))
+    precondition(Set(CompanionPolicy.lines).count == CompanionPolicy.lines.count)
     precondition(!OrbDrag.moved(from:NSPoint(x:10,y:10),to:NSPoint(x:12,y:11)))
     precondition(OrbDrag.moved(from:NSPoint(x:10,y:10),to:NSPoint(x:40,y:18)))
     precondition(OrbDrag.origin(initial:NSPoint(x:100,y:100),mouseStart:NSPoint(x:10,y:10),current:NSPoint(x:40,y:18)) == NSPoint(x:130,y:108))
@@ -1504,7 +1598,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(NotificationPreferences.allowed(hour: 12, start: 8, end: 8))
     precondition(!NotificationPreferences.allowed(hour: 22, start: 8, end: 22))
     let prefs = UserDefaults(suiteName: "dotbubble-test-" + UUID().uuidString)!
-    let custom = NotificationPreferences(interval: 120, activeStart: 10, activeEnd: 23, popupSeconds: 30, automatic: false)
+    let custom = NotificationPreferences(interval: 120, activeStart: 10, activeEnd: 23, popupSeconds: 30, automatic: false, chatter: false, idleMotion: false)
     custom.save(prefs); precondition(NotificationPreferences.load(prefs) == custom)
     let now = Date()
     let future = try inbox.saveManual(title: "Future", body: "Wait until start", category: "学习", due: now.addingTimeInterval(7200), priority: 2, startsAt: now.addingTimeInterval(3600))
@@ -1533,7 +1627,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     let corrupt = Inbox()
     corrupt.complete(high.id)
     precondition((try? String(contentsOf: AppPaths.state, encoding: .utf8)) == "invalid-state")
-    print("PASS: legacy feed, ordering, priority, future start, search, cooldown, snooze, manual CRUD, history/restore, help lifecycle, sync health, corrupt storage protection, settings and screen geometry")
+    print("PASS: legacy feed, ordering, priority, future start, search, cooldown, fair repeat, chatter timing, snooze, manual CRUD, history/restore, help lifecycle, sync health, corrupt storage protection, settings and screen geometry")
 } else {
     let app = NSApplication.shared
     let delegate = DotApp()
