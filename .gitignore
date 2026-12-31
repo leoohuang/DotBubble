@@ -1,0 +1,7 @@
+.build/
+*.app/
+.DS_Store
+*.xcuserstate
+reminders.json
+state.json
+.env*
