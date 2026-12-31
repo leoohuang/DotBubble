@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — Iteration 1/10: personal task management
+- Native create/edit form with title, notes, category and optional planned date/time; direct entry from the inbox and menu bar.
+- Personal tasks appear alongside synced reminders, with an editable detail card and explicit deletion confirmation.
+- Atomic private local storage separate from the producer feed; feed reloading preserves local tasks and invalid storage is not silently overwritten.
+- Verified native create, edit, date selection and delete in a test instance using synthetic data; expanded model self-tests for persistence, sync isolation and corruption protection, plus all three adapter tests.
+- Next: priority, filtering/search and scheduling semantics.
+
 ## 0.2.0
 - Redesigned native SwiftUI reminder card and a compact inbox dashboard with dark mint palette.
 - Browse pending and deferred items; cycle through cards and return to inbox.

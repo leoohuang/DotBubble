@@ -4,7 +4,7 @@
 
 **A lightweight, native macOS desktop companion for the things that actually need your attention.**
 
-[![Version](https://img.shields.io/badge/version-0.2.0-8DF0C0?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-8DF0C0?style=flat-square)](CHANGELOG.md)
 [![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
 
@@ -13,7 +13,7 @@
 
 </div>
 
-DotBubble lives in a draggable desktop orb, shows one actionable card at a time, and gives you a compact inbox with your pending, snoozed and handled items. It is an independent early-stage project, not an official ChatGPT plugin.
+DotBubble lives in a draggable desktop orb, shows one actionable card at a time, and gives you a compact inbox with your pending, snoozed and handled items, including tasks you create yourself. It is an independent early-stage project, not an official ChatGPT plugin.
 
 ## Why DotBubble?
 
@@ -35,6 +35,12 @@ open .build/DotBubble.app
 ```
 
 The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, copy the built app to your own Applications directory. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to toggle the inbox; drag it to reposition (position persists). Choose a 15-, 30-, or 60-minute reminder cadence and snooze individual items. The default automatic popup window is 08:00–22:00 local time. No login launch is enabled by default.
+
+### Personal reminders
+
+Click **新建** (New) in the inbox or **新建个人待办** in the menu bar. Enter a title, optional notes, a category and optional planned date/time, then save. A personal reminder has a pencil button in its detail card for editing. Deletion requires a second click and is blocked while an associated help request remains pending. Your local reminders join the inbox and use the same snooze and completion actions as producer-supplied items. The planned date controls priority, not the exact popup time.
+
+Manual reminders use a separate private, atomically written `manual-reminders.json` file. Replacing the producer feed never removes personal tasks. An unreadable manual file is preserved rather than silently overwritten. Local task IDs use the reserved `manual:` prefix; producers should use a different namespace. The file stays local unless you explicitly request help or choose to share it.
 
 ## Connect a reminder producer
 
@@ -90,4 +96,4 @@ See [roadmap](ROADMAP.md) and [changelog](CHANGELOG.md). The app cannot guarante
 
 ## 中文
 
-DotBubble 是独立的 Mac 桌面悬浮提示工具：可拖动、点击查看待办清单、选择提醒频率、延后、标记处理或请求助手协助。通知文字与处理状态存在本地。应用本身不读取邮箱、不发送邮件，也不自称 ChatGPT 官方插件。需要外部助手定期同步真实事项并消费协助请求。当前为早期测试版，欢迎提出可复现的问题。
+DotBubble 是独立的 Mac 桌面悬浮提示工具：可拖动、点击查看待办清单、新建与编辑删除个人待办（含分类、备注、计划日期）、选择提醒频率、延后、标记处理或请求助手协助。通知文字与处理状态存在本地。应用本身不读取邮箱、不发送邮件，也不自称 ChatGPT 官方插件。需要外部助手定期同步真实事项并消费协助请求。当前为早期测试版，欢迎提出可复现的问题。

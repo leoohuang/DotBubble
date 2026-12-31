@@ -5,3 +5,5 @@
 reminders.json
 state.json
 .env*
+
+manual-reminders.json

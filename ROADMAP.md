@@ -9,7 +9,7 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 - [x] Public sanitized previews and documented integration protocol
 
 ## v0.3 — Everyday workflow
-- [ ] Create/edit/delete local reminders without a separate script
+- [x] Create/edit/delete local reminders without a separate script (iteration 1/10, v0.3.0)
 - [ ] Due and start scheduling, category filtering, search, priority
 - [ ] Undo completion and accessible history
 - [ ] Show queued / acknowledged / failed assistance state with clear feedback
@@ -28,5 +28,9 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 - [ ] Privacy review, test coverage of critical paths and no duplicate or lost reminders
 - [ ] Real multi-day usage with user feedback addressed
 - [ ] Versioned stable release, compatibility and known limitations
+
+## Iteration log
+1. v0.3.0 — personal task creation, editing and deletion; independent storage and corruption protection. Model self-test, three adapter tests, and native synthetic UI workflow verified. Remaining: improved scheduling, search, history, help status and subsequent quality milestones.
+2–10. Planned; see remaining roadmap items. Only tested, delivered increments count.
 
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

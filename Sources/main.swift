@@ -32,6 +32,7 @@ enum AppPaths {
             .appendingPathComponent("Library/Application Support/DotBubble", isDirectory: true)
     }
     static var feed: URL { base.appendingPathComponent("reminders.json") }
+    static var manual: URL { base.appendingPathComponent("manual-reminders.json") }
     static var state: URL { base.appendingPathComponent("state.json") }
     static var requests: URL { base.appendingPathComponent("requests", isDirectory: true) }
     static func prepare() throws {
@@ -43,6 +44,11 @@ final class Inbox {
     private let encoder = JSONEncoder()
     var state = LocalState()
     private(set) var reminders: [Reminder] = []
+    private var feedReminders: [Reminder] = []
+    private var manualReminders: [Reminder] = []
+    private var manualReadable = true
+    static let manualPrefix = "manual:"
+    func isManual(_ reminder: Reminder) -> Bool { manualReminders.contains { $0.id == reminder.id } }
     init() {
         decoder.dateDecodingStrategy = .iso8601
         encoder.dateEncodingStrategy = .iso8601
@@ -52,10 +58,69 @@ final class Inbox {
         reload()
     }
     func reload() {
-        guard let data = try? Data(contentsOf: AppPaths.feed),
-              let decoded = try? decoder.decode([Reminder].self, from: data) else { return }
-        var seen = Set<String>()
-        reminders = decoded.filter { !$0.id.isEmpty && !$0.title.isEmpty && seen.insert($0.id).inserted }
+        if let data = try? Data(contentsOf: AppPaths.feed),
+           let decoded = try? decoder.decode([Reminder].self, from: data) {
+            var seen = Set<String>()
+            feedReminders = decoded.filter { !$0.id.isEmpty && !$0.title.isEmpty && seen.insert($0.id).inserted }
+        }
+        do {
+            let data = try Data(contentsOf: AppPaths.manual)
+            let decoded = try decoder.decode([Reminder].self, from: data)
+            var seen = Set<String>()
+            guard decoded.allSatisfy({ $0.id.hasPrefix(Self.manualPrefix) && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0.id).inserted }) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            manualReminders = decoded
+            manualReadable = true
+        } catch {
+            if (error as NSError).domain == NSCocoaErrorDomain && (error as NSError).code == NSFileReadNoSuchFileError {
+                manualReminders = []; manualReadable = true
+            } else {
+                // Keep the last readable snapshot, and never overwrite a damaged file.
+                manualReadable = false
+                NSLog("Manual reminders cannot be read: %@", error.localizedDescription)
+            }
+        }
+        merge()
+    }
+    private func merge() {
+        let localIDs = Set(manualReminders.map(\.id))
+        reminders = manualReminders + feedReminders.filter { !localIDs.contains($0.id) }
+    }
+    private func writeManual(_ updated: [Reminder]) throws {
+        guard manualReadable else { throw CocoaError(.fileReadCorruptFile) }
+        try AppPaths.prepare()
+        try encoder.encode(updated).write(to: AppPaths.manual, options: [.atomic])
+        // The containing directory is private. A chmod failure should not make a committed write appear failed.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: AppPaths.manual.path)
+        manualReminders = updated
+        merge()
+    }
+    @discardableResult
+    func saveManual(id: String? = nil, title: String, body: String, category: String, due: Date?) throws -> Reminder {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 120, body.count <= 1000 else { throw CocoaError(.validationMissingMandatoryProperty) }
+        reload()
+        let label = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reminder = Reminder(id: id ?? Self.manualPrefix + UUID().uuidString.lowercased(),
+            title: trimmed, body: body.trimmingCharacters(in: .whitespacesAndNewlines),
+            category: label.isEmpty ? "个人" : label, due: due, source: "local:manual")
+        var updated = manualReminders
+        if let id {
+            guard let index = updated.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+            updated[index] = reminder
+        } else {
+            updated.append(reminder)
+        }
+        try writeManual(updated)
+        return reminder
+    }
+    func deleteManual(_ id: String) throws {
+        reload()
+        guard manualReminders.contains(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard !pendingHelpIDs().contains(id) else { throw NSError(domain: "DotBubble", code: 1, userInfo: [NSLocalizedDescriptionKey: "这条待办正在等待协助，处理后再删除。"]) }
+        try writeManual(manualReminders.filter { $0.id != id })
+        state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id); save()
     }
     func pending(now: Date = Date()) -> [Reminder] {
         reminders.filter { !state.completed.contains($0.id) && (state.snoozed[$0.id] ?? .distantPast) <= now }
@@ -131,6 +196,7 @@ struct ReminderCard: View {
     let syncText: String
     let queued: Bool
     var demoMode = false
+    var edit: (() -> Void)? = nil
     var openInbox: () -> Void
     var close: () -> Void
     var done: () -> Void
@@ -148,6 +214,12 @@ struct ReminderCard: View {
                     Text("你的桌面搭档").font(.system(size: 10)).foregroundStyle(muted)
                 }
                 Spacer()
+                if let edit {
+                    Button(action: edit) {
+                        Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).foregroundStyle(mint)
+                            .padding(9).background(mint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(.plain).help("编辑个人待办").accessibilityLabel("编辑个人待办")
+                }
                 Button(action: openInbox) {
                     HStack(spacing: 5) { Image(systemName: "tray.full"); Text("\(pending)") }
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
@@ -229,6 +301,7 @@ struct InboxDashboard: View {
     let syncText: String
     let interval: TimeInterval
     var demoMode = false
+    var create: () -> Void = {}
     var select: (Reminder) -> Void
     var setInterval: (TimeInterval) -> Void
     var pause: () -> Void
@@ -241,7 +314,12 @@ struct InboxDashboard: View {
                     Text("DotBubble · 只提醒真正重要的事").font(.system(size: 12)).foregroundStyle(muted)
                 }
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").foregroundStyle(muted).padding(10) }.buttonStyle(.plain)
+                Button(action: create) {
+                    Label("新建", systemImage: "plus").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ink).padding(.horizontal, 12).padding(.vertical, 9)
+                        .background(mint, in: RoundedRectangle(cornerRadius: 10))
+                }.buttonStyle(.plain).accessibilityLabel("新建个人待办")
+                Button(action: close) { Image(systemName: "xmark").foregroundStyle(muted).padding(8) }.buttonStyle(.plain)
             }
             HStack(spacing: 9) {
                 stat("待处理", count: ready.count, icon: "tray.full", tint: mint)
@@ -306,13 +384,111 @@ struct InboxDashboard: View {
                     .frame(width: 4, height: 33)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(r.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
-                    Text(r.category).font(.system(size: 11)).foregroundStyle(muted)
+                    HStack(spacing: 5) {
+                        Text(r.category)
+                        if r.source == "local:manual" { Text("· 本地").foregroundStyle(mint) }
+                    }.font(.system(size: 11)).foregroundStyle(muted)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(surface, in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
+    }
+}
+
+struct ManualEditor: View {
+    let existing: Reminder?
+    var onSave: (String, String, String, Date?) throws -> Void
+    var onDelete: () throws -> Void
+    var onCancel: () -> Void
+    @State private var title: String
+    @State private var notes: String
+    @State private var category: String
+    @State private var hasDue: Bool
+    @State private var due: Date
+    @State private var errorText: String? = nil
+    @State private var deleting = false
+    @FocusState private var titleFocused: Bool
+    private let categories = ["个人", "学习", "工作", "生活", "日程", "其他"]
+    init(existing: Reminder?, onSave: @escaping (String, String, String, Date?) throws -> Void,
+         onDelete: @escaping () throws -> Void, onCancel: @escaping () -> Void) {
+        self.existing = existing; self.onSave = onSave; self.onDelete = onDelete; self.onCancel = onCancel
+        _title = State(initialValue: existing?.title ?? "")
+        _notes = State(initialValue: existing?.body ?? "")
+        _category = State(initialValue: existing?.category ?? "个人")
+        _hasDue = State(initialValue: existing?.due != nil)
+        _due = State(initialValue: existing?.due ?? Calendar.current.date(byAdding: .hour, value: 1, to: Date())!)
+    }
+    private var valid: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 120 && notes.count <= 1000 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(existing == nil ? "新建待办" : "编辑待办").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                    Text("个人事项默认保存在这台 Mac").font(.system(size: 11)).foregroundStyle(muted)
+                }
+                Spacer()
+                Button(action: onCancel) { Image(systemName: "xmark").foregroundStyle(muted).padding(8) }.buttonStyle(.plain)
+            }
+            Rectangle().fill(divider).frame(height: 1)
+            Text("事项名称").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+            TextField("例如：复习英语课的笔记", text: $title)
+                .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(.white)
+                .padding(11).background(surface, in: RoundedRectangle(cornerRadius: 10)).focused($titleFocused)
+                .accessibilityLabel("事项名称")
+            HStack {
+                Text("备注").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                Spacer()
+                Text("\(notes.count)/1000").font(.system(size: 10)).foregroundStyle(muted)
+            }
+            TextEditor(text: $notes).font(.system(size: 13)).foregroundStyle(.white)
+                .scrollContentBackground(.hidden).padding(6).frame(height: 75)
+                .background(surface, in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityLabel("备注")
+            HStack {
+                Text("分类").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                Spacer()
+                Picker("分类", selection: $category) {
+                    ForEach(Array(Set(categories + [category])).sorted(), id: \.self) { c in Text(c).tag(c) }
+                }.labelsHidden().frame(width: 132)
+            }
+            HStack {
+                Toggle("设置计划日期", isOn: $hasDue).toggleStyle(.switch).font(.system(size: 12))
+                Spacer()
+            }
+            if hasDue {
+                DatePicker("日期和时间", selection: $due, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
+                    .font(.system(size: 12))
+            } else {
+                Text("没有日期限制 · 仍会进入待办清单").font(.system(size: 11)).foregroundStyle(muted)
+            }
+            if let errorText { Text(errorText).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2) }
+            Spacer(minLength: 0)
+            if deleting {
+                HStack(spacing: 8) {
+                    Button("保留") { deleting = false }.buttonStyle(DotButtonStyle())
+                    Button("确认删除") {
+                        do { try onDelete() } catch { errorText = error.localizedDescription; deleting = false }
+                    }.buttonStyle(DotButtonStyle(primary: true))
+                }
+            } else {
+                HStack(spacing: 8) {
+                    if existing != nil {
+                        Button { deleting = true } label: { Image(systemName: "trash").frame(width: 35, height: 40).foregroundStyle(.orange) }
+                            .buttonStyle(.plain).accessibilityLabel("删除此待办")
+                    }
+                    Button("取消", action: onCancel).buttonStyle(DotButtonStyle())
+                    Button("保存待办") {
+                        do { try onSave(title, notes, category, hasDue ? due : nil) } catch { errorText = error.localizedDescription }
+                    }.buttonStyle(DotButtonStyle(primary: true)).disabled(!valid).opacity(valid ? 1 : 0.4)
+                }
+            }
+        }.padding(24).frame(width: 405, height: 490)
+            .background(RoundedRectangle(cornerRadius: 26).fill(ink))
+            .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
+            .preferredColorScheme(.dark)
+            .onAppear { titleFocused = true }
     }
 }
 
@@ -386,6 +562,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "DotBubble")
         let menu = NSMenu()
         menu.addItem(withTitle: "打开全部待办", action: #selector(openDashboard), keyEquivalent: "")
+        menu.addItem(withTitle: "新建个人待办", action: #selector(createManual), keyEquivalent: "")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
         menu.addItem(withTitle: "打开 ChatGPT", action: #selector(openChat), keyEquivalent: "")
@@ -401,7 +578,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
     func savePosition() {
         UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
-        if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
+        if mode == "editor" { card?.setFrame(position(width: 405, height: 490), display: true) }
+        else if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
     }
     func makePanel(rect: NSRect) -> BubbleWindow {
         let w = BubbleWindow(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -466,6 +644,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let list = inbox.pending()
         let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
         let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: inbox.pendingHelpIDs().contains(r?.id ?? ""),
+            edit: r.flatMap { entry in inbox.isManual(entry) ? { [weak self] in self?.openEditor(entry) } : nil },
             openInbox: { [weak self] in self?.openDashboard() }, close: { [weak self] in self?.dismiss() },
             done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
             request: { [weak self] in self?.requestHelp() }, next: { [weak self] in self?.nextReminder() })
@@ -478,10 +657,29 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let deferred = inbox.reminders.filter { !inbox.state.completed.contains($0.id) && (inbox.state.snoozed[$0.id] ?? .distantPast) > Date() }
         let count = inbox.reminders.filter { inbox.state.completed.contains($0.id) }.count
         let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, syncText: syncText(), interval: interval,
+            create: { [weak self] in self?.openEditor(nil) },
             select: { [weak self] r in self?.show(r, automatic: false) },
             setInterval: { [weak self] seconds in self?.interval = seconds; self?.openDashboard() },
             pause: { [weak self] in self?.pause() }, close: { [weak self] in self?.dismiss() })
         render(view, width: 405, height: 493, automatic: false)
+    }
+    @objc func createManual() { openEditor(nil) }
+    func openEditor(_ existing: Reminder?) {
+        active = nil; mode = "editor"
+        let view = ManualEditor(existing: existing, onSave: { [weak self] title, notes, category, due in
+            guard let self else { return }
+            try self.inbox.saveManual(id: existing?.id, title: title, body: notes, category: category, due: due)
+            self.badge.count = self.inbox.pending().count
+            self.openDashboard()
+        }, onDelete: { [weak self] in
+            guard let self, let existing else { return }
+            try self.inbox.deleteManual(existing.id)
+            self.badge.count = self.inbox.pending().count
+            self.openDashboard()
+        }, onCancel: { [weak self] in self?.openDashboard() })
+        render(view, width: 405, height: 490, automatic: false)
+        NSApp.activate(ignoringOtherApps: true)
+        card?.makeKeyAndOrderFront(nil)
     }
     func nextReminder() {
         let list = inbox.pending()
@@ -517,7 +715,7 @@ func renderSampleViews(to folder: URL) throws {
         try png.write(to: folder.appendingPathComponent(name))
     }
     let sample = Reminder(id: "sample-1", title: "今天的学习计划完成了吗？", body: "留出 20 分钟整理笔记，或者让你的助手帮你梳理下一步。", category: "学习")
-    let later = Reminder(id: "sample-2", title: "确认明天的会议安排", body: "打开日程，检查时间和地点。", category: "日程")
+    let later = Reminder(id: "manual:sample-2", title: "确认明天的会议安排", body: "打开日程，检查时间和地点。", category: "日程", source: "local:manual")
     let mail = Reminder(id: "sample-3", title: "有一封邮件需要回复", body: "可以先请助手拟一份回复，再决定是否发送。", category: "邮件")
     let blank: () -> Void = {}
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
@@ -548,7 +746,24 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Inbox().pendingHelpIDs() == ["b"])
     let requestFiles = try FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)
     precondition(requestFiles.count == 1)
-    print("PASS: ordering, deduplication, cooldown, snooze, persistence, help queue")
+    let local = try inbox.saveManual(title: "  Personal reminder  ", body: "Notes", category: "学习", due: nil)
+    precondition(local.id.hasPrefix(Inbox.manualPrefix) && local.title == "Personal reminder")
+    precondition(Inbox().pending().map(\.id) == [local.id])
+    let edited = try inbox.saveManual(id: local.id, title: "Edited", body: "Updated", category: "工作", due: Date(timeIntervalSince1970: 1900000000))
+    precondition(edited.id == local.id && Inbox().reminders.first(where: { $0.id == local.id }) == edited)
+    // An external producer may replace the entire feed, without touching manual data.
+    try encoder.encode([Reminder(id: "c", title: "New feed", body: "Synthetic only")]).write(to: AppPaths.feed, options: .atomic)
+    inbox.reload()
+    precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
+    try inbox.deleteManual(local.id)
+    precondition(Inbox().reminders.map(\.id) == ["c"])
+    // Invalid manual data is surfaced, not silently replaced.
+    try Data("invalid-json".utf8).write(to: AppPaths.manual)
+    do {
+        _ = try inbox.saveManual(title: "Must not overwrite", body: "", category: "个人", due: nil)
+        preconditionFailure("Damaged manual file was overwritten")
+    } catch { precondition((try? String(contentsOf: AppPaths.manual, encoding: .utf8)) == "invalid-json") }
+    print("PASS: ordering, deduplication, cooldown, snooze, persistence, help queue; manual create/edit/delete, feed isolation and corruption guard")
 } else {
     let app = NSApplication.shared
     let delegate = DotApp()
