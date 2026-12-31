@@ -24,6 +24,9 @@ struct Reminder: Codable, Equatable {
         return due.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }
+enum AssistanceStatus: Equatable {
+    case none, queued, handled
+}
 struct HelpRequest: Codable {
     let id: String
     let reminderID: String
@@ -63,6 +66,7 @@ enum AppPaths {
     static var manual: URL { base.appendingPathComponent("manual-reminders.json") }
     static var state: URL { base.appendingPathComponent("state.json") }
     static var requests: URL { base.appendingPathComponent("requests", isDirectory: true) }
+    static var handled: URL { base.appendingPathComponent("handled", isDirectory: true) }
     static func prepare() throws {
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
@@ -195,18 +199,24 @@ final class Inbox {
             .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
     func snooze(_ id: String, seconds: TimeInterval = 1800) { state.snoozed[id] = Date().addingTimeInterval(seconds); save() }
-    func pendingHelpIDs() -> Set<String> {
-        let files = (try? FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)) ?? []
-        return Set(files.compactMap { url in
+    func helpEvents(in directory: URL) -> [HelpRequest] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { url in
             guard url.pathExtension == "json", let data = try? Data(contentsOf: url),
                   let request = try? decoder.decode(HelpRequest.self, from: data) else { return nil }
-            return request.reminderID
-        })
+            return request
+        }
+    }
+    func pendingHelpIDs() -> Set<String> { Set(helpEvents(in: AppPaths.requests).map(\.reminderID)) }
+    func helpStatus(for id: String) -> AssistanceStatus {
+        if helpEvents(in: AppPaths.requests).contains(where: { $0.reminderID == id }) { return .queued }
+        if helpEvents(in: AppPaths.handled).contains(where: { $0.reminderID == id }) { return .handled }
+        return .none
     }
     func requestHelp(_ reminder: Reminder) throws {
         guard !pendingHelpIDs().contains(reminder.id) else { return }
         try FileManager.default.createDirectory(at: AppPaths.requests, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let event = HelpRequest(id: UUID().uuidString, reminderID: reminder.id, title: reminder.title, source: reminder.source, createdAt: Date())
+        let event = HelpRequest(id: UUID().uuidString.lowercased(), reminderID: reminder.id, title: reminder.title, source: reminder.source, createdAt: Date())
         let path = AppPaths.requests.appendingPathComponent(event.id + ".json")
         try encoder.encode(event).write(to: path, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
@@ -254,6 +264,8 @@ struct ReminderCard: View {
     let index: Int
     let syncText: String
     let queued: Bool
+    var handled = false
+    var openResponse: () -> Void = {}
     var demoMode = false
     var edit: (() -> Void)? = nil
     var openInbox: () -> Void
@@ -306,7 +318,11 @@ struct ReminderCard: View {
                     .lineSpacing(4).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 if queued {
-                    CapsuleLabel(symbol: "checkmark.circle.fill", text: "已加入协助队列；下次同步处理")
+                    CapsuleLabel(symbol: "clock.badge.checkmark", text: "协助请求已排队，等待助手同步")
+                } else if handled {
+                    Button(action: openResponse) {
+                        CapsuleLabel(symbol: "checkmark.circle.fill", text: "助手已回应 · 打开对话")
+                    }.buttonStyle(.plain)
                 }
                 HStack(spacing: 8) {
                     Button(action: done) { Label("已处理", systemImage: "checkmark") }.buttonStyle(DotButtonStyle(primary: true))
@@ -323,7 +339,7 @@ struct ReminderCard: View {
                         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(divider, lineWidth: 1))
                     }
-                    Button(action: request) { Label("协助", systemImage: "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
+                    Button(action: request) { Label(handled ? "再请求" : "协助", systemImage: "sparkles") }.buttonStyle(DotButtonStyle()).disabled(queued)
                 }
                 HStack {
                     Text(syncText).font(.system(size: 10)).foregroundStyle(muted)
@@ -357,6 +373,7 @@ struct InboxDashboard: View {
     let ready: [Reminder]
     let deferred: [Reminder]
     let completedCount: Int
+    var assistance: [String: AssistanceStatus] = [:]
     let syncText: String
     let interval: TimeInterval
     var demoMode = false
@@ -473,6 +490,8 @@ struct InboxDashboard: View {
                         Text(r.category)
                         if r.source == "local:manual" { Text("· 本地").foregroundStyle(mint) }
                         if r.priorityValue == 2 { Image(systemName: "flag.fill").foregroundStyle(.orange) }
+                        if assistance[r.id] == .queued { Image(systemName: "clock.badge.checkmark").foregroundStyle(.orange).accessibilityLabel("等待协助") }
+                        if assistance[r.id] == .handled { Image(systemName: "checkmark.bubble.fill").foregroundStyle(mint).accessibilityLabel("助手已回应") }
                         if let label = r.dueLabel() { Text(label).foregroundStyle((r.due ?? .distantFuture) < Date() ? .orange : muted).lineLimit(1) }
                     }.font(.system(size: 11)).foregroundStyle(muted)
                 }
@@ -700,6 +719,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
     var dashboardQuery = ""
     var dashboardCategory = ""
     var lastReadyIDs: [String] = []
+    var lastHelp: [String: AssistanceStatus] = [:]
+    var detailWasAutomatic = false
     var mode: String = "closed"
     var presentation = UUID()
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -748,11 +769,15 @@ final class DotApp: NSObject, NSApplicationDelegate {
     func refresh() {
         let previous = inbox.reminders
         inbox.reload(); let ready = inbox.pending(); badge.count = ready.count
+        let help = Dictionary(uniqueKeysWithValues: inbox.reminders.map { ($0.id, inbox.helpStatus(for: $0.id)) })
+        let helpChanged = lastHelp != help
+        lastHelp = help
         let changed = lastReadyIDs != ready.map(\.id)
         lastReadyIDs = ready.map(\.id)
-        if previous != inbox.reminders || changed {
+        if previous != inbox.reminders || changed || helpChanged {
             if mode == "dashboard" { openDashboard() }
             else if let r = active, !inbox.reminders.contains(where: { $0.id == r.id }) { dismiss() }
+            else if helpChanged, let r = active, !detailWasAutomatic { show(r, automatic: false) }
         }
         let hour = Calendar.current.component(.hour, from: Date())
         guard Date() >= pausedUntil, hour >= 8, hour < 22, Date() >= nextPop, card == nil else { return }
@@ -798,10 +823,12 @@ final class DotApp: NSObject, NSApplicationDelegate {
         }
     }
     func show(_ r: Reminder?, automatic: Bool) {
-        active = r; mode = "detail"
+        active = r; mode = "detail"; detailWasAutomatic = automatic
         let list = inbox.pending()
         let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
         let view = ReminderCard(reminder: r, pending: list.count, index: index, syncText: syncText(), queued: inbox.pendingHelpIDs().contains(r?.id ?? ""),
+            handled: inbox.helpStatus(for: r?.id ?? "") == .handled,
+            openResponse: { [weak self] in self?.openChat() },
             edit: r.flatMap { entry in inbox.isManual(entry) ? { [weak self] in self?.openEditor(entry) } : nil },
             openInbox: { [weak self] in self?.openDashboard() }, close: { [weak self] in self?.dismiss() },
             done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
@@ -815,7 +842,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let deferred = inbox.deferred()
         if !(ready + deferred).contains(where: { $0.category == dashboardCategory }) { dashboardCategory = "" }
         let count = inbox.history().count
-        let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, syncText: syncText(), interval: interval,
+        let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, assistance: lastHelp, syncText: syncText(), interval: interval,
             query: dashboardQuery, selectedCategory: dashboardCategory,
             searchChanged: { [weak self] query, cat in self?.dashboardQuery = query; self?.dashboardCategory = cat },
             create: { [weak self] in self?.openEditor(nil) },
@@ -914,7 +941,12 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     try inbox.requestHelp(b)
     precondition(Inbox().pendingHelpIDs() == ["b"])
     let requestFiles = try FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)
-    precondition(requestFiles.count == 1)
+    precondition(requestFiles.count == 1 && inbox.helpStatus(for: b.id) == .queued)
+    try FileManager.default.createDirectory(at: AppPaths.handled, withIntermediateDirectories: true)
+    try FileManager.default.moveItem(at: requestFiles[0], to: AppPaths.handled.appendingPathComponent(requestFiles[0].lastPathComponent))
+    precondition(inbox.helpStatus(for: b.id) == .handled)
+    try inbox.requestHelp(b)
+    precondition(inbox.helpStatus(for: b.id) == .queued)
     let local = try inbox.saveManual(title: "  Personal reminder  ", body: "Notes", category: "学习", due: nil)
     precondition(local.id.hasPrefix(Inbox.manualPrefix) && local.title == "Personal reminder")
     precondition(Inbox().pending().map(\.id) == [local.id])

@@ -36,4 +36,6 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 3. v0.5.0 — Completion history and undo. History retains completed snapshots after source removal, migrates existing completion IDs, and restores active-source tasks from a searchable native history panel; verified model persistence and undo.
 
+4. v0.6.0 — Assistance request lifecycle. Queue and acknowledged state on cards and list, explicit retry after an acknowledgement, refresh on state changes, case-insensitive UUID compatibility and idempotent acknowledgement; tested pending/handled transitions.
+
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

@@ -38,9 +38,10 @@ class FeedTests(unittest.TestCase):
         req_id=str(uuid.uuid4())
         directory=self.root/"requests"
         directory.mkdir()
-        (directory/(req_id+".json")).write_text(json.dumps({"id": req_id,"reminderID":"example"}))
+        (directory/(req_id.upper()+".json")).write_text(json.dumps({"id": req_id,"reminderID":"example"}))
         self.assertEqual(len(json.loads(self.run_feed("pending-requests").stdout)),1)
         self.assertEqual(self.run_feed("ack",req_id).returncode,0)
         self.assertEqual(json.loads(self.run_feed("pending-requests").stdout),[])
         self.assertTrue((self.root/"handled"/(req_id+".json")).is_file())
+        self.assertEqual(self.run_feed("ack",req_id).returncode,0)
 if __name__=="__main__": unittest.main()

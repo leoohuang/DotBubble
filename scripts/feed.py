@@ -42,14 +42,21 @@ def main():
     if args.command=="replace":
         items=validate(json.load(sys.stdin)); dump(ROOT/"reminders.json",items); print(f"Saved {len(items)} reminders")
     elif args.command=="show":
-        print(json.dumps({"reminders":read(ROOT/"reminders.json",[]),"state":read(ROOT/"state.json",{})},ensure_ascii=False,indent=2))
+        print(json.dumps({"reminders":read(ROOT/"reminders.json",[]),"state":read(ROOT/"state.json",{}), "manual_reminders":read(ROOT/"manual-reminders.json",[])},ensure_ascii=False,indent=2))
     elif args.command=="pending-requests":
         print(json.dumps([read(p,{}) for p in sorted((ROOT/"requests").glob("*.json"))],ensure_ascii=False,indent=2))
     elif args.command=="ack":
         import uuid
         name=str(uuid.UUID(args.id))
-        src=ROOT/"requests"/(name+".json")
-        dst=ROOT/"handled"/src.name
+        # Legacy Swift generated uppercase UUID names. Accept exact UUID equivalence on any filesystem.
+        candidates=[p for p in (ROOT/"requests").glob("*.json") if p.stem.lower()==name]
+        dst=ROOT/"handled"/(name+".json")
         dst.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        if not candidates:
+            if any(p.stem.lower()==name for p in dst.parent.glob("*.json")): return
+            raise FileNotFoundError("No matching pending request")
+        if len(candidates)!=1: raise ValueError("Ambiguous duplicate request ID")
+        src=candidates[0]
+        if dst.exists(): raise ValueError("Request already acknowledged with a pending duplicate")
         os.replace(src,dst)
 if __name__=="__main__": main()

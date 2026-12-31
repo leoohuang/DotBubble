@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.0 — Iteration 4/10: Assistance request lifecycle
+- Queue and acknowledged state on cards and list, explicit retry after an acknowledgement, refresh on state changes, case-insensitive UUID compatibility and idempotent acknowledgement; tested pending/handled transitions.
+
 ## 0.5.0 — Iteration 3/10: Completion history and undo
 - History retains completed snapshots after source removal, migrates existing completion IDs, and restores active-source tasks from a searchable native history panel; verified model persistence and undo.
 
