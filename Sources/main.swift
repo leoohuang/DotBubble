@@ -10,6 +10,19 @@ struct Reminder: Codable, Equatable {
     var due: Date? = nil
     var url: String? = nil
     var source: String? = nil
+    var priority: Int? = nil // 0 low, 1 normal, 2 high; older feeds default to normal.
+    var startsAt: Date? = nil
+    var priorityValue: Int { min(2, max(0, priority ?? 1)) }
+    func matches(_ query: String, category selected: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (selected.isEmpty || category == selected) &&
+            (q.isEmpty || [title, body, category].contains { $0.localizedCaseInsensitiveContains(q) })
+    }
+    func dueLabel(now: Date = Date()) -> String? {
+        guard let due else { return nil }
+        if due < now { return "已逾期" }
+        return due.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
 }
 struct HelpRequest: Codable {
     let id: String
@@ -97,14 +110,17 @@ final class Inbox {
         merge()
     }
     @discardableResult
-    func saveManual(id: String? = nil, title: String, body: String, category: String, due: Date?) throws -> Reminder {
+    func saveManual(id: String? = nil, title: String, body: String, category: String, due: Date?, priority: Int? = nil, startsAt: Date? = nil) throws -> Reminder {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 120, body.count <= 1000 else { throw CocoaError(.validationMissingMandatoryProperty) }
+        guard startsAt == nil || due == nil || startsAt! <= due! else {
+            throw NSError(domain: "DotBubble", code: 2, userInfo: [NSLocalizedDescriptionKey: "开始提醒时间不能晚于计划截止。"])
+        }
         reload()
         let label = category.trimmingCharacters(in: .whitespacesAndNewlines)
         let reminder = Reminder(id: id ?? Self.manualPrefix + UUID().uuidString.lowercased(),
             title: trimmed, body: body.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: label.isEmpty ? "个人" : label, due: due, source: "local:manual")
+            category: label.isEmpty ? "个人" : label, due: due, source: "local:manual", priority: priority, startsAt: startsAt)
         var updated = manualReminders
         if let id {
             guard let index = updated.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
@@ -123,8 +139,17 @@ final class Inbox {
         state.completed.remove(id); state.snoozed.removeValue(forKey: id); state.lastShown.removeValue(forKey: id); save()
     }
     func pending(now: Date = Date()) -> [Reminder] {
-        reminders.filter { !state.completed.contains($0.id) && (state.snoozed[$0.id] ?? .distantPast) <= now }
-            .sorted { ($0.due ?? .distantFuture, $0.id) < ($1.due ?? .distantFuture, $1.id) }
+        reminders.filter { !state.completed.contains($0.id) && (state.snoozed[$0.id] ?? .distantPast) <= now && ($0.startsAt ?? .distantPast) <= now }
+            .sorted {
+                let left = (($0.due ?? .distantFuture) < now ? 0 : 1, -$0.priorityValue, $0.due ?? .distantFuture, $0.id)
+                let right = (($1.due ?? .distantFuture) < now ? 0 : 1, -$1.priorityValue, $1.due ?? .distantFuture, $1.id)
+                return left < right
+            }
+    }
+    func deferred(now: Date = Date()) -> [Reminder] {
+        reminders.filter { !state.completed.contains($0.id) && ((state.snoozed[$0.id] ?? .distantPast) > now || ($0.startsAt ?? .distantPast) > now) }
+            .sorted { (max(state.snoozed[$0.id] ?? .distantPast, $0.startsAt ?? .distantPast), $0.id) <
+                (max(state.snoozed[$1.id] ?? .distantPast, $1.startsAt ?? .distantPast), $1.id) }
     }
     func next(now: Date = Date(), minimumRepeat: TimeInterval = 3600) -> Reminder? {
         pending(now: now).first { (state.lastShown[$0.id] ?? .distantPast).addingTimeInterval(minimumRepeat) <= now }
@@ -234,10 +259,10 @@ struct ReminderCard: View {
             if let r = reminder {
                 HStack {
                     CapsuleLabel(symbol: r.category.contains("邮箱") ? "envelope" : "flag", text: r.category)
+                    if r.priorityValue == 2 { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityLabel("高优先级") }
                     Spacer()
                     if let due = r.due {
-                        Text("计划 " + due.formatted(.dateTime.month(.abbreviated).day()))
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(muted)
+                        Text(r.dueLabel() ?? "").font(.system(size: 11, weight: .medium)).foregroundStyle(due < Date() ? .orange : muted)
                     }
                 }
                 Text(r.title).font(.system(size: 23, weight: .semibold, design: .default))
@@ -301,6 +326,12 @@ struct InboxDashboard: View {
     let syncText: String
     let interval: TimeInterval
     var demoMode = false
+    @State var query: String = ""
+    @State var selectedCategory: String = ""
+    var searchChanged: (String, String) -> Void = { _,_ in }
+    private var categories: [String] { Array(Set((ready + deferred).map(\.category))).sorted() }
+    private var filteredReady: [Reminder] { ready.filter { $0.matches(query, category: selectedCategory) } }
+    private var filteredDeferred: [Reminder] { deferred.filter { $0.matches(query, category: selectedCategory) } }
     var create: () -> Void = {}
     var select: (Reminder) -> Void
     var setInterval: (TimeInterval) -> Void
@@ -326,21 +357,36 @@ struct InboxDashboard: View {
                 stat("稍后", count: deferred.count, icon: "clock", tint: .orange)
                 stat("已处理", count: completedCount, icon: "checkmark.circle", tint: muted)
             }
+            HStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(muted)
+                    if demoMode { Text("搜索待办").foregroundStyle(muted); Spacer() }
+                    else { TextField("搜索标题、备注", text: $query).textFieldStyle(.plain).foregroundStyle(.white).accessibilityLabel("搜索待办") }
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(muted) }.buttonStyle(.plain) }
+                }.font(.system(size: 12)).padding(9).background(surface, in: RoundedRectangle(cornerRadius: 9))
+                if demoMode { CapsuleLabel(symbol: "line.3.horizontal.decrease", text: "全部分类") }
+                else {
+                    Picker("分类筛选", selection: $selectedCategory) {
+                        Text("全部分类").tag("")
+                        ForEach(categories, id: \.self) { Text($0).tag($0) }
+                    }.labelsHidden().frame(width: 118)
+                }
+            }
             if demoMode {
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(ready, id: \.id) { r in row(r, deferred: false) }
+                    ForEach(filteredReady, id: \.id) { r in row(r, deferred: false) }
                 }
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
-                        if ready.isEmpty {
-                            Text("没有需要立即处理的事项。").font(.system(size: 13)).foregroundStyle(muted).padding(.vertical, 16)
+                        if filteredReady.isEmpty && filteredDeferred.isEmpty {
+                            Text(query.isEmpty && selectedCategory.isEmpty ? "没有需要立即处理的事项。" : "没有匹配的待办，可清除搜索或分类筛选。").font(.system(size: 13)).foregroundStyle(muted).padding(.vertical, 16)
                         }
-                        ForEach(ready, id: \.id) { r in row(r, deferred: false) }
-                        if !deferred.isEmpty {
+                        ForEach(filteredReady, id: \.id) { r in row(r, deferred: false) }
+                        if !filteredDeferred.isEmpty {
                             Text("稍后提醒").font(.system(size: 11, weight: .semibold)).foregroundStyle(muted).padding(.top, 7)
-                            ForEach(deferred, id: \.id) { r in row(r, deferred: true) }
+                            ForEach(filteredDeferred, id: \.id) { r in row(r, deferred: true) }
                         }
                     }
                 }
@@ -364,7 +410,9 @@ struct InboxDashboard: View {
             }
             Text(syncText + "  ·  08:00–22:00").foregroundStyle(muted).font(.system(size: 10))
         }.padding(24)
-            .frame(width: 405, height: 493)
+            .frame(width: 405, height: 530)
+            .onChange(of: query) { _ in searchChanged(query, selectedCategory) }
+            .onChange(of: selectedCategory) { _ in searchChanged(query, selectedCategory) }
             .background(RoundedRectangle(cornerRadius: 26).fill(ink))
             .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
             .preferredColorScheme(.dark)
@@ -387,6 +435,8 @@ struct InboxDashboard: View {
                     HStack(spacing: 5) {
                         Text(r.category)
                         if r.source == "local:manual" { Text("· 本地").foregroundStyle(mint) }
+                        if r.priorityValue == 2 { Image(systemName: "flag.fill").foregroundStyle(.orange) }
+                        if let label = r.dueLabel() { Text(label).foregroundStyle((r.due ?? .distantFuture) < Date() ? .orange : muted).lineLimit(1) }
                     }.font(.system(size: 11)).foregroundStyle(muted)
                 }
                 Spacer()
@@ -399,7 +449,7 @@ struct InboxDashboard: View {
 
 struct ManualEditor: View {
     let existing: Reminder?
-    var onSave: (String, String, String, Date?) throws -> Void
+    var onSave: (String, String, String, Date?, Int?, Date?) throws -> Void
     var onDelete: () throws -> Void
     var onCancel: () -> Void
     @State private var title: String
@@ -407,18 +457,24 @@ struct ManualEditor: View {
     @State private var category: String
     @State private var hasDue: Bool
     @State private var due: Date
+    @State private var priority: Int
+    @State private var hasStart: Bool
+    @State private var start: Date
     @State private var errorText: String? = nil
     @State private var deleting = false
     @FocusState private var titleFocused: Bool
     private let categories = ["个人", "学习", "工作", "生活", "日程", "其他"]
-    init(existing: Reminder?, onSave: @escaping (String, String, String, Date?) throws -> Void,
+    init(existing: Reminder?, onSave: @escaping (String, String, String, Date?, Int?, Date?) throws -> Void,
          onDelete: @escaping () throws -> Void, onCancel: @escaping () -> Void) {
         self.existing = existing; self.onSave = onSave; self.onDelete = onDelete; self.onCancel = onCancel
         _title = State(initialValue: existing?.title ?? "")
         _notes = State(initialValue: existing?.body ?? "")
         _category = State(initialValue: existing?.category ?? "个人")
         _hasDue = State(initialValue: existing?.due != nil)
-        _due = State(initialValue: existing?.due ?? Calendar.current.date(byAdding: .hour, value: 1, to: Date())!)
+        _due = State(initialValue: existing?.due ?? Date().addingTimeInterval(3600))
+        _priority = State(initialValue: existing?.priorityValue ?? 1)
+        _hasStart = State(initialValue: existing?.startsAt != nil)
+        _start = State(initialValue: existing?.startsAt ?? Date().addingTimeInterval(900))
     }
     private var valid: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.count <= 120 && notes.count <= 1000 }
     var body: some View {
@@ -454,7 +510,14 @@ struct ManualEditor: View {
                 }.labelsHidden().frame(width: 132)
             }
             HStack {
-                Toggle("设置计划日期", isOn: $hasDue).toggleStyle(.switch).font(.system(size: 12))
+                Text("优先级").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
+                Spacer()
+                Picker("优先级", selection: $priority) {
+                    Text("低").tag(0); Text("普通").tag(1); Text("高").tag(2)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 190)
+            }
+            HStack {
+                Toggle("设置计划截止", isOn: $hasDue).toggleStyle(.switch).font(.system(size: 12))
                 Spacer()
             }
             if hasDue {
@@ -463,6 +526,11 @@ struct ManualEditor: View {
             } else {
                 Text("没有日期限制 · 仍会进入待办清单").font(.system(size: 11)).foregroundStyle(muted)
             }
+            HStack {
+                Toggle("延迟到指定时间开始提醒", isOn: $hasStart).toggleStyle(.switch).font(.system(size: 12))
+                Spacer()
+            }
+            if hasStart { DatePicker("开始提醒时间", selection: $start, displayedComponents: [.date, .hourAndMinute]).labelsHidden().font(.system(size: 12)) }
             if let errorText { Text(errorText).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2) }
             Spacer(minLength: 0)
             if deleting {
@@ -480,11 +548,11 @@ struct ManualEditor: View {
                     }
                     Button("取消", action: onCancel).buttonStyle(DotButtonStyle())
                     Button("保存待办") {
-                        do { try onSave(title, notes, category, hasDue ? due : nil) } catch { errorText = error.localizedDescription }
+                        do { try onSave(title, notes, category, hasDue ? due : nil, priority, hasStart ? start : nil) } catch { errorText = error.localizedDescription }
                     }.buttonStyle(DotButtonStyle(primary: true)).disabled(!valid).opacity(valid ? 1 : 0.4)
                 }
             }
-        }.padding(24).frame(width: 405, height: 490)
+        }.padding(24).frame(width: 405, height: 575)
             .background(RoundedRectangle(cornerRadius: 26).fill(ink))
             .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
             .preferredColorScheme(.dark)
@@ -545,6 +613,9 @@ final class DotApp: NSObject, NSApplicationDelegate {
         get { let n = UserDefaults.standard.double(forKey: "popupInterval"); return [900,1800,3600].contains(n) ? n : 1800 }
         set { UserDefaults.standard.set(newValue, forKey: "popupInterval"); nextPop = Date().addingTimeInterval(newValue) }
     }
+    var dashboardQuery = ""
+    var dashboardCategory = ""
+    var lastReadyIDs: [String] = []
     var mode: String = "closed"
     var presentation = UUID()
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -578,7 +649,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
     func savePosition() {
         UserDefaults.standard.set(orb.frame.minX, forKey: "orbX")
         UserDefaults.standard.set(orb.frame.minY, forKey: "orbY")
-        if mode == "editor" { card?.setFrame(position(width: 405, height: 490), display: true) }
+        if mode == "editor" { card?.setFrame(position(width: 405, height: 575), display: true) }
         else if mode == "dashboard" { openDashboard() } else if let r = active { show(r, automatic: false) }
     }
     func makePanel(rect: NSRect) -> BubbleWindow {
@@ -591,8 +662,10 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     func refresh() {
         let previous = inbox.reminders
-        inbox.reload(); badge.count = inbox.pending().count
-        if previous != inbox.reminders {
+        inbox.reload(); let ready = inbox.pending(); badge.count = ready.count
+        let changed = lastReadyIDs != ready.map(\.id)
+        lastReadyIDs = ready.map(\.id)
+        if previous != inbox.reminders || changed {
             if mode == "dashboard" { openDashboard() }
             else if let r = active, !inbox.reminders.contains(where: { $0.id == r.id }) { dismiss() }
         }
@@ -654,21 +727,24 @@ final class DotApp: NSObject, NSApplicationDelegate {
     @objc func openDashboard() {
         inbox.reload(); active = nil; mode = "dashboard"
         let ready = inbox.pending()
-        let deferred = inbox.reminders.filter { !inbox.state.completed.contains($0.id) && (inbox.state.snoozed[$0.id] ?? .distantPast) > Date() }
+        let deferred = inbox.deferred()
+        if !(ready + deferred).contains(where: { $0.category == dashboardCategory }) { dashboardCategory = "" }
         let count = inbox.reminders.filter { inbox.state.completed.contains($0.id) }.count
         let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, syncText: syncText(), interval: interval,
+            query: dashboardQuery, selectedCategory: dashboardCategory,
+            searchChanged: { [weak self] query, cat in self?.dashboardQuery = query; self?.dashboardCategory = cat },
             create: { [weak self] in self?.openEditor(nil) },
             select: { [weak self] r in self?.show(r, automatic: false) },
             setInterval: { [weak self] seconds in self?.interval = seconds; self?.openDashboard() },
             pause: { [weak self] in self?.pause() }, close: { [weak self] in self?.dismiss() })
-        render(view, width: 405, height: 493, automatic: false)
+        render(view, width: 405, height: 530, automatic: false)
     }
     @objc func createManual() { openEditor(nil) }
     func openEditor(_ existing: Reminder?) {
         active = nil; mode = "editor"
-        let view = ManualEditor(existing: existing, onSave: { [weak self] title, notes, category, due in
+        let view = ManualEditor(existing: existing, onSave: { [weak self] title, notes, category, due, priority, start in
             guard let self else { return }
-            try self.inbox.saveManual(id: existing?.id, title: title, body: notes, category: category, due: due)
+            try self.inbox.saveManual(id: existing?.id, title: title, body: notes, category: category, due: due, priority: priority, startsAt: start)
             self.badge.count = self.inbox.pending().count
             self.openDashboard()
         }, onDelete: { [weak self] in
@@ -677,7 +753,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             self.badge.count = self.inbox.pending().count
             self.openDashboard()
         }, onCancel: { [weak self] in self?.openDashboard() })
-        render(view, width: 405, height: 490, automatic: false)
+        render(view, width: 405, height: 575, automatic: false)
         NSApp.activate(ignoringOtherApps: true)
         card?.makeKeyAndOrderFront(nil)
     }
@@ -757,6 +833,13 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    let now = Date()
+    let future = try inbox.saveManual(title: "Future", body: "Wait until start", category: "学习", due: now.addingTimeInterval(7200), priority: 2, startsAt: now.addingTimeInterval(3600))
+    let high = try inbox.saveManual(title: "High Priority", body: "Searchable", category: "工作", due: nil, priority: 2)
+    precondition(inbox.pending(now: now).first?.id == high.id)
+    precondition(inbox.deferred(now: now).contains { $0.id == future.id })
+    precondition(inbox.pending(now: now.addingTimeInterval(3601)).contains { $0.id == future.id })
+    precondition(high.matches("searchable", category: "工作") && !high.matches("searchable", category: "学习"))
     // Invalid manual data is surfaced, not silently replaced.
     try Data("invalid-json".utf8).write(to: AppPaths.manual)
     do {

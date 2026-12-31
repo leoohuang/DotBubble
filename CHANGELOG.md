@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.0 — Iteration 2/10: Priorities, search and scheduling
+- Added searchable category filter, overdue/high-priority ordering, optional delayed reminder start, and compatible feed validation; model and adapter regression tests.
+
 ## 0.3.0 — Iteration 1/10: personal task management
 - Native create/edit form with title, notes, category and optional planned date/time; direct entry from the inbox and menu bar.
 - Personal tasks appear alongside synced reminders, with an editable detail card and explicit deletion confirmation.

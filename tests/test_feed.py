@@ -27,6 +27,12 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(self.run_feed("replace",data=json.dumps(items)).returncode,0)
         self.assertNotEqual(self.run_feed("replace",data=json.dumps(items+items)).returncode,0)
         self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],items)
+    def test_priority_and_start(self):
+        item={"id":"future","title":"Later","body":"Synthetic","priority":2,"startsAt":"2027-01-03T00:00:00Z","due":"2027-01-04T00:00:00Z"}
+        self.assertEqual(self.run_feed("replace",data=json.dumps([item])).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],[item])
+        self.assertNotEqual(self.run_feed("replace",data=json.dumps([dict(item,priority=4)])).returncode,0)
+        self.assertNotEqual(self.run_feed("replace",data=json.dumps([dict(item,startsAt="2027-01-05T00:00:00Z")])).returncode,0)
     def test_requests(self):
         import uuid
         req_id=str(uuid.uuid4())

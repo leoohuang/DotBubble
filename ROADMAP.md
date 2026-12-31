@@ -31,6 +31,7 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 ## Iteration log
 1. v0.3.0 — personal task creation, editing and deletion; independent storage and corruption protection. Model self-test, three adapter tests, and native synthetic UI workflow verified. Remaining: improved scheduling, search, history, help status and subsequent quality milestones.
-2–10. Planned; see remaining roadmap items. Only tested, delivered increments count.
+
+2. v0.4.0 — Priorities, search and scheduling. Added searchable category filter, overdue/high-priority ordering, optional delayed reminder start, and compatible feed validation; model and adapter regression tests.
 
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

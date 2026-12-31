@@ -26,8 +26,13 @@ def validate(items):
         ids.add(item["id"])
         for key in ("category","url","source"):
             if key in item and item[key] is not None and not isinstance(item[key],str): raise ValueError("Invalid "+key)
-        if "due" in item and item["due"] is not None:
-            datetime.datetime.strptime(item["due"], "%Y-%m-%dT%H:%M:%SZ")
+        for key in ("due", "startsAt"):
+            if key in item and item[key] is not None:
+                datetime.datetime.strptime(item[key], "%Y-%m-%dT%H:%M:%SZ")
+        if item.get("priority") is not None and (type(item["priority"]) is not int or item["priority"] not in (0,1,2)):
+            raise ValueError("Invalid priority")
+        if item.get("due") and item.get("startsAt") and item["startsAt"] > item["due"]:
+            raise ValueError("startsAt is later than due")
     return items
 def main():
     parser=argparse.ArgumentParser()

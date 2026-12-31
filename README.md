@@ -4,7 +4,7 @@
 
 **A lightweight, native macOS desktop companion for the things that actually need your attention.**
 
-[![Version](https://img.shields.io/badge/version-0.3.0-8DF0C0?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.0-8DF0C0?style=flat-square)](CHANGELOG.md)
 [![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
 
