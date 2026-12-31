@@ -1009,6 +1009,14 @@ struct ManualEditor: View {
     }
 }
 
+enum OrbDrag {
+    static func moved(from: NSPoint, to: NSPoint) -> Bool {
+        abs(to.x-from.x)+abs(to.y-from.y) > 4
+    }
+    static func origin(initial: NSPoint, mouseStart: NSPoint, current: NSPoint) -> NSPoint {
+        NSPoint(x: initial.x + current.x - mouseStart.x, y: initial.y + current.y - mouseStart.y)
+    }
+}
 final class BubbleView: NSView {
     var onClick: (() -> Void)?
     var onDragEnd: (() -> Void)?
@@ -1016,29 +1024,60 @@ final class BubbleView: NSView {
     private var startOrigin: NSPoint?
     private var didDrag = false
     var count = 0 { didSet { setAccessibilityLabel("DotBubble，\(count) 项待办") } }
-    private var face: NSHostingView<CompanionOrb>?
-    var speaking = false { didSet { face?.rootView = CompanionOrb(speaking: speaking) } }
+    var speaking = false { didSet { needsDisplay = true } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true); setAccessibilityRole(.button)
         setAccessibilityLabel("DotBubble，0 项待办")
-        setAccessibilityHelp("打开待办；可拖动改变位置")
-        let host = NSHostingView(rootView: CompanionOrb())
-        host.frame = bounds; host.autoresizingMask = [.width,.height]
-        addSubview(host); face = host
+        setAccessibilityHelp("点击打开待办；按住拖动改变位置")
     }
     required init?(coder: NSCoder) { super.init(coder: coder) }
     override func accessibilityPerformPress() -> Bool { onClick?(); return true }
-    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
-    override func mouseDown(with event: NSEvent) { startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false }
-    override func mouseDragged(with event: NSEvent) {
+    // Own all mouse events directly. SwiftUI subviews and the inactive-window first click
+    // previously could intercept an attempted drag.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func resetCursorRects() { addCursorRect(bounds,cursor:.openHand) }
+    override func draw(_ dirtyRect: NSRect) {
+        let b = bounds.insetBy(dx:3,dy:3)
+        let circle = NSBezierPath(ovalIn:b)
+        let top = NSColor(srgbRed:0.20,green:0.36,blue:0.30,alpha:1)
+        let bottom = NSColor(srgbRed:0.055,green:0.12,blue:0.11,alpha:1)
+        NSGradient(starting:top,ending:bottom)?.draw(in:circle,angle:-50)
+        let green = NSColor(srgbRed:0.60,green:0.96,blue:0.78,alpha:speaking ? 0.95 : 0.45)
+        green.setStroke(); circle.lineWidth=1.2; circle.stroke()
+        NSColor(srgbRed:0.68,green:0.99,blue:0.83,alpha:1).setFill()
+        for offset in [-5.75,5.75] {
+            NSBezierPath(roundedRect:NSRect(x:b.midX+offset-2.25,y:b.midY,width:4.5,height:7),xRadius:2.25,yRadius:2.25).fill()
+        }
+        let mouthY=b.midY-5
+        if speaking {
+            NSBezierPath(ovalIn:NSRect(x:b.midX-2.5,y:mouthY-2,width:5,height:4)).fill()
+        } else {
+            let smile=NSBezierPath(); smile.move(to:NSPoint(x:b.midX-3.5,y:mouthY))
+            smile.curve(to:NSPoint(x:b.midX+3.5,y:mouthY),controlPoint1:NSPoint(x:b.midX-1.6,y:mouthY-3),controlPoint2:NSPoint(x:b.midX+1.6,y:mouthY-3))
+            NSColor(srgbRed:0.68,green:0.99,blue:0.83,alpha:1).setStroke(); smile.lineWidth=1.3; smile.lineCapStyle = .round; smile.stroke()
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false
+        NSCursor.closedHand.set()
+    }
+    private func moveIfDragged() {
         guard let startMouse, let startOrigin, let window else { return }
         let current = NSEvent.mouseLocation
-        let dx = current.x-startMouse.x, dy = current.y-startMouse.y
-        if abs(dx)+abs(dy) > 5 { didDrag = true }
-        if didDrag { window.setFrameOrigin(NSPoint(x: startOrigin.x+dx, y: startOrigin.y+dy)) }
+        if OrbDrag.moved(from:startMouse,to:current) { didDrag = true }
+        if didDrag { window.setFrameOrigin(OrbDrag.origin(initial:startOrigin,mouseStart:startMouse,current:current)) }
     }
-    override func mouseUp(with event: NSEvent) { if !didDrag { onClick?() } else { onDragEnd?() }; startMouse = nil; startOrigin = nil }
+    override func mouseDragged(with event: NSEvent) { moveIfDragged() }
+    override func mouseUp(with event: NSEvent) {
+        guard startMouse != nil else { return }
+        moveIfDragged()
+        let dragged = didDrag
+        startMouse = nil; startOrigin = nil; didDrag = false
+        NSCursor.openHand.set()
+        if dragged { onDragEnd?() } else { onClick?() }
+    }
 }
 
 final class DotApp: NSObject, NSApplicationDelegate {
@@ -1087,6 +1126,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let desired = NSRect(x: x, y: y, width: 48, height: 48)
         let chosen = PanelPlacement.closest(NSPoint(x: desired.midX, y: desired.midY), areas: NSScreen.screens.map(\.visibleFrame))
         orb = makePanel(rect: PanelPlacement.clamp(desired, to: chosen))
+        orb.becomesKeyOnlyIfNeeded = true
         badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 48, height: 48))
         badge.onClick = { [weak self] in self?.toggle() }
         badge.onDragEnd = { [weak self] in self?.savePosition() }
@@ -1440,6 +1480,9 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Set(inbox.reminders.map(\.id)) == [local.id, "c"])
     try inbox.deleteManual(local.id)
     precondition(Inbox().reminders.map(\.id) == ["c"])
+    precondition(!OrbDrag.moved(from:NSPoint(x:10,y:10),to:NSPoint(x:12,y:11)))
+    precondition(OrbDrag.moved(from:NSPoint(x:10,y:10),to:NSPoint(x:40,y:18)))
+    precondition(OrbDrag.origin(initial:NSPoint(x:100,y:100),mouseStart:NSPoint(x:10,y:10),current:NSPoint(x:40,y:18)) == NSPoint(x:130,y:108))
     let simulationArea = NSRect(x: 0,y: 0,width: 1440,height: 900)
     let speechOnLeft = PanelPlacement.speech(near:NSRect(x:1380,y:100,width:48,height:48),width:254,height:76,area:simulationArea)
     precondition(speechOnLeft.tail == .right && simulationArea.contains(speechOnLeft.rect) && speechOnLeft.rect.maxX < 1380)

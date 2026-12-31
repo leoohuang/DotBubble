@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1 — Direct orb mouse handling
+- Draw the compact robot face directly in its native mouse-receiving view; explicitly accept the first mouse click when another app is active.
+- Distinguish tap from drag, show hand cursor, update the window position through mouse-up and persist the final clamped location. Added drag-coordinate tests.
+
 ## 0.13.0 — Quiet desktop companion
 - In response to real user feedback, normal mode is now a 48-point floating robot face with no counter or panel.
 - Automatic reminders show one short sentence inside a small chat bubble pointing toward the orb, without activating or opening the full inbox. The default duration is 15 seconds; choose 10/15/30 seconds.
