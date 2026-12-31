@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import Foundation
 import ServiceManagement
+import ImageIO
+import UniformTypeIdentifiers
 
 struct Reminder: Codable, Equatable {
     let id: String
@@ -101,9 +103,9 @@ enum CompanionPolicy {
     static let lines = [
         "我偷偷伸个懒腰，再陪你一会儿。",
         "嘿，我还在这儿呢。",
-        "小机器人探个头。",
+        "我偷偷探个头。",
         "嗯……再发一小会儿呆。",
-        "我转转眼睛，继续待机！",
+        "我动一动，继续待机！",
         "有需要就叫我，我在旁边。",
         "偶尔喝口水，也挺不错。",
         "小小休息一下也没关系。",
@@ -149,12 +151,95 @@ enum AppPaths {
     static var heartbeat: URL { base.appendingPathComponent("sync-status.json") }
     static var manual: URL { base.appendingPathComponent("manual-reminders.json") }
     static var state: URL { base.appendingPathComponent("state.json") }
+    static var skin: URL { base.appendingPathComponent("companion-skin.json") }
     static var requests: URL { base.appendingPathComponent("requests", isDirectory: true) }
     static var handled: URL { base.appendingPathComponent("handled", isDirectory: true) }
     static func prepare() throws {
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 }
+// The imported bytes and settings stay together in one atomic, local-only file.
+// No path to the original file, URL, or user content is sent to any producer.
+struct PetSkin: Codable, Equatable {
+    var enabled = false
+    var size = 64
+    var data: Data? = nil
+    static let sizes = [48, 64, 80, 96]
+    static let maxBytes = 10 * 1024 * 1024
+    var displaySize: CGFloat { enabled && data != nil ? CGFloat(Self.sizes.contains(size) ? size : 64) : 48 }
+    static func load() -> PetSkin {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: AppPaths.skin.path),
+              let length = attrs[.size] as? NSNumber, length.int64Value <= 15 * 1024 * 1024,
+              let bytes = try? Data(contentsOf: AppPaths.skin),
+              let saved = try? JSONDecoder().decode(PetSkin.self, from: bytes) else { return PetSkin() }
+        var result = saved
+        if !sizes.contains(result.size) { result.size = 64 }
+        if let data = result.data, (try? PetImage(data)) == nil { return PetSkin() }
+        if result.data == nil { result.enabled = false }
+        return result
+    }
+    func save() throws {
+        try AppPaths.prepare()
+        let bytes = try JSONEncoder().encode(self)
+        try bytes.write(to: AppPaths.skin, options: .atomic)
+    }
+    static func imported(from url: URL, size: Int) throws -> PetSkin {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let count = values.fileSize, count > 0, count <= maxBytes else {
+            throw PetImage.error("请选择不超过 10 MB 的本地图片。")
+        }
+        let bytes = try Data(contentsOf: url)
+        _ = try PetImage(bytes)
+        return PetSkin(enabled:true,size:sizes.contains(size) ? size : 64,data:bytes)
+    }
+}
+struct PetImage {
+    let image: NSImage
+    let still: NSImage
+    let animated: Bool
+    let format: String
+    static func error(_ message: String) -> NSError {
+        NSError(domain:"DotBubble.PetSkin",code:1,userInfo:[NSLocalizedDescriptionKey:message])
+    }
+    init(_ data: Data) throws {
+        guard !data.isEmpty, data.count <= PetSkin.maxBytes,
+              let source = CGImageSourceCreateWithData(data as CFData,nil),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let identifier = CGImageSourceGetType(source) as String?,
+              ["public.png","public.jpeg","com.compuserve.gif"].contains(identifier) else {
+            throw Self.error("图片损坏或格式不支持，请选择 PNG、JPG 或 GIF（10 MB 以内）。")
+        }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0, count <= 150, count == 1 || identifier == "com.compuserve.gif" else {
+            throw Self.error("动图请使用 GIF，最多 150 帧。")
+        }
+        var decodedPixels: Int64 = 0
+        for index in 0..<count {
+            guard let props = CGImageSourceCopyPropertiesAtIndex(source,index,nil) as? [CFString:Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Int,
+                  let h = props[kCGImagePropertyPixelHeight] as? Int,
+                  w > 0, h > 0, w <= 2048, h <= 2048 else {
+                throw Self.error("图片每边最多 2048 像素。")
+            }
+            decodedPixels += Int64(w) * Int64(h)
+            guard decodedPixels <= 48_000_000 else { throw Self.error("动图过大，请缩小尺寸或减少帧数。") }
+        }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:2048] as CFDictionary
+        guard let first = CGImageSourceCreateThumbnailAtIndex(source,0,options), let original = NSImage(data:data) else {
+            throw Self.error("无法打开图片。")
+        }
+        if count > 1 {
+            guard original.representations.contains(where: {
+                ($0 as? NSBitmapImageRep)?.value(forProperty:.frameCount) as? Int == count
+            }) else { throw Self.error("无法加载 GIF 的全部帧。") }
+        }
+        image = original
+        still = NSImage(cgImage:first,size:NSSize(width:first.width,height:first.height))
+        animated = count > 1
+        format = identifier == "com.compuserve.gif" ? "GIF" : identifier == "public.png" ? "PNG" : "JPG"
+    }
+}
+
 final class Inbox {
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
@@ -783,6 +868,7 @@ struct SettingsDashboard: View {
     let paused: Bool
     var launchStatus = "未设置"
     var configureLogin: () -> Void = {}
+    var openPet: () -> Void = {}
     var save: (NotificationPreferences) -> Void
     var pauseFor: (TimeInterval?) -> Void
     var back: () -> Void
@@ -818,6 +904,9 @@ struct SettingsDashboard: View {
                 Toggle("闲时眨眼、动一动",isOn:$preferences.idleMotion).toggleStyle(.switch).font(.system(size:12))
                 Text("闲聊与真实任务分开，不会创建或改变待办。").font(.system(size:10)).foregroundStyle(muted)
             }
+            Button { openPet() } label: {
+                HStack { Image(systemName:"pawprint.fill").foregroundStyle(mint); Text("自定义桌宠形象").foregroundStyle(textColor); Spacer(); Image(systemName:"chevron.right").foregroundStyle(muted) }.font(.system(size:12,weight:.semibold)).padding(8)
+            }.buttonStyle(.plain).background(surface,in:RoundedRectangle(cornerRadius:9))
             HStack {
                 Text("界面外观").font(.system(size: 12, weight: .semibold)).foregroundStyle(muted)
                 Spacer()
@@ -844,12 +933,74 @@ struct SettingsDashboard: View {
             }.padding(9).background(surface, in: RoundedRectangle(cornerRadius: 9))
             Spacer(minLength: 0)
             Button("保存设置") { save(preferences) }.buttonStyle(DotButtonStyle(primary: true))
-        }.padding(24).frame(width: 405,height: 620)
+        }.padding(24).frame(width: 405,height: 655)
         .background(RoundedRectangle(cornerRadius: 26).fill(ink))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.20), lineWidth: 1))
     }
 }
 
+struct PetAppearanceDashboard: View {
+    var skin: PetSkin
+    var preview: PetImage?
+    var choose: () -> Void
+    var toggle: (Bool) -> Void
+    var remove: () -> Void
+    var resize: (Int) -> Void
+    var back: () -> Void
+    var body: some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:8) {
+                Button(action:back) { Image(systemName:"chevron.left").foregroundStyle(mint).padding(9) }.buttonStyle(.plain).accessibilityLabel("返回提醒设置")
+                VStack(alignment:.leading,spacing:4) {
+                    Text("我的桌宠").font(.system(size:24,weight:.bold)).foregroundStyle(textColor)
+                    Text("把喜欢的角色带到桌面").font(.system(size:12)).foregroundStyle(muted)
+                }
+                Spacer()
+            }
+            VStack(spacing:10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius:18).fill(surface)
+                    if skin.enabled, let preview {
+                        Image(nsImage:preview.still).resizable().scaledToFit().frame(width:CGFloat(skin.size),height:CGFloat(skin.size))
+                    } else { CompanionOrb().scaleEffect(1.45).frame(width:76,height:76) }
+                }.frame(height:128)
+                Text(skin.enabled && preview != nil ? "自定义形象 · "+(preview?.format ?? "") : "默认小机器人")
+                    .font(.system(size:12,weight:.semibold)).foregroundStyle(textColor)
+            }.frame(maxWidth:.infinity)
+            Button("导入图片 / GIF",action:choose).buttonStyle(DotButtonStyle(primary:true))
+            HStack(spacing:8) {
+                Button("默认机器人") { toggle(false) }.buttonStyle(DotButtonStyle(primary:!skin.enabled)).disabled(!skin.enabled)
+                Button("已导入形象") { toggle(true) }.buttonStyle(DotButtonStyle(primary:skin.enabled)).disabled(preview == nil || skin.enabled).opacity(preview == nil ? 0.45 : 1)
+            }
+            VStack(alignment:.leading,spacing:8) {
+                Text("自定义形象大小").font(.system(size:12,weight:.semibold)).foregroundStyle(muted)
+                HStack(spacing:6) {
+                    ForEach(PetSkin.sizes,id:\.self) { size in
+                        Button { resize(size) } label: {
+                            Text("\(size) 点")
+                                .font(.system(size:12,weight:skin.size == size ? .bold : .medium))
+                                .foregroundStyle(skin.size == size ? accentText : textColor)
+                                .frame(maxWidth:.infinity).padding(.vertical,9)
+                                .background(skin.size == size ? mint : surface,in:RoundedRectangle(cornerRadius:8))
+                        }.buttonStyle(.plain)
+                         .accessibilityLabel("形象大小 \(size) 点")
+                         .accessibilityAddTraits(skin.size == size ? .isSelected : [])
+                    }
+                }
+                Text("建议透明背景 PNG 或 GIF；PNG/JPG/GIF ≤ 10 MB。动画遵循闲时动作与系统减少动态效果设置。")
+                    .font(.system(size:11)).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer(minLength:0)
+            HStack {
+                Text("图片仅保存在本机，不会上传。").font(.system(size:10)).foregroundStyle(muted)
+                Spacer()
+                if preview != nil { Button("移除已导入图片",action:remove).buttonStyle(.plain).font(.system(size:10)).foregroundStyle(mint) }
+            }
+        }.padding(24).frame(width:405,height:525)
+        .background(RoundedRectangle(cornerRadius:26).fill(ink))
+        .overlay(RoundedRectangle(cornerRadius:26).strokeBorder(mint.opacity(0.20),lineWidth:1))
+    }
+}
 struct WelcomeDashboard: View {
     var openInbox: () -> Void
     var openSettings: () -> Void
@@ -1053,6 +1204,10 @@ enum OrbDrag {
         NSPoint(x: initial.x + current.x - mouseStart.x, y: initial.y + current.y - mouseStart.y)
     }
 }
+// This image view is purely decorative: the parent keeps all mouse and drag events.
+final class PetImageView: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
 final class BubbleView: NSView {
     var onClick: (() -> Void)?
     var onDragEnd: (() -> Void)?
@@ -1061,10 +1216,41 @@ final class BubbleView: NSView {
     private var didDrag = false
     var count = 0 { didSet { setAccessibilityLabel("DotBubble，\(count) 项待办") } }
     var speaking = false { didSet { needsDisplay = true } }
-    var pose: OrbPose = .normal { didSet { needsDisplay = true } }
+    var pose: OrbPose = .normal { didSet { needsDisplay = true; layoutPet() } }
+    private var pet: PetImage?
+    private let petView = PetImageView(frame:.zero)
+    private var motionAllowed = true
+    private var petAnimated = false
+    func configurePet(_ skin: PetImage?, motion: Bool) {
+        pet = skin; motionAllowed = motion
+        petView.animates = false; petAnimated = false
+        petView.image = skin?.still; petView.isHidden = skin == nil
+        updatePetPlayback()
+        layoutPet(); needsDisplay = true
+    }
+    func setPetMotion(_ allowed: Bool) {
+        motionAllowed = allowed; updatePetPlayback()
+    }
+    private func updatePetPlayback() {
+        let animate = pet?.animated == true && motionAllowed && !isInteracting && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard animate != petAnimated else { return }
+        petAnimated = animate
+        petView.animates = false
+        petView.image = animate ? pet?.image : pet?.still
+        petView.animates = animate
+    }
+    private func layoutPet() {
+        let offset: CGFloat = pose == .bob && !speaking ? 1.8 : 0
+        petView.frame = bounds.insetBy(dx:2,dy:2).offsetBy(dx:0,dy:offset)
+    }
+    override func layout() { super.layout(); layoutPet() }
     var isInteracting: Bool { startMouse != nil }
     override init(frame: NSRect) {
         super.init(frame: frame)
+        petView.imageScaling = .scaleProportionallyUpOrDown
+        petView.imageFrameStyle = .none; petView.isHidden = true
+        petView.setAccessibilityElement(false)
+        addSubview(petView)
         setAccessibilityElement(true); setAccessibilityRole(.button)
         setAccessibilityLabel("DotBubble，0 项待办")
         setAccessibilityHelp("点击打开待办；按住拖动改变位置")
@@ -1077,6 +1263,7 @@ final class BubbleView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func resetCursorRects() { addCursorRect(bounds,cursor:.openHand) }
     override func draw(_ dirtyRect: NSRect) {
+        guard pet == nil else { return }
         let b = bounds.insetBy(dx:3,dy:3).offsetBy(dx:0,dy:pose == .bob && !speaking ? 1.8 : 0)
         let circle = NSBezierPath(ovalIn:b)
         let top = NSColor(srgbRed:0.20,green:0.36,blue:0.30,alpha:1)
@@ -1103,6 +1290,7 @@ final class BubbleView: NSView {
     override func mouseDown(with event: NSEvent) {
         pose = .normal
         startMouse = NSEvent.mouseLocation; startOrigin = window?.frame.origin; didDrag = false
+        updatePetPlayback()
         NSCursor.closedHand.set()
     }
     private func moveIfDragged() {
@@ -1117,6 +1305,7 @@ final class BubbleView: NSView {
         moveIfDragged()
         let dragged = didDrag
         startMouse = nil; startOrigin = nil; didDrag = false
+        updatePetPlayback()
         NSCursor.openHand.set()
         if dragged { onDragEnd?() } else { onClick?() }
     }
@@ -1134,6 +1323,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "pausedUntil") }
     }
     var preferences = NotificationPreferences.load()
+    var petSkin = PetSkin.load()
+    var petImage: PetImage?
     var timer: Timer?
     var idleTimer: Timer?
     var lastSpeechAt = Date.distantPast
@@ -1176,11 +1367,14 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let x = UserDefaults.standard.object(forKey: "orbX") as? Double ?? area.maxX-62
         let y = UserDefaults.standard.object(forKey: "orbY") as? Double ?? area.minY+94
-        let desired = NSRect(x: x, y: y, width: 48, height: 48)
+        petImage = petSkin.data.flatMap { try? PetImage($0) }
+        let desired = NSRect(x: x, y: y, width: petSkin.displaySize, height: petSkin.displaySize)
         let chosen = PanelPlacement.closest(NSPoint(x: desired.midX, y: desired.midY), areas: NSScreen.screens.map(\.visibleFrame))
         orb = makePanel(rect: PanelPlacement.clamp(desired, to: chosen))
         orb.becomesKeyOnlyIfNeeded = true
-        badge = BubbleView(frame: NSRect(x: 0, y: 0, width: 48, height: 48))
+        badge = BubbleView(frame: NSRect(x:0,y:0,width:orb.frame.width,height:orb.frame.height))
+        badge.autoresizingMask = [.width,.height]
+        badge.configurePet(petSkin.enabled ? petImage : nil,motion:preferences.idleMotion)
         badge.onClick = { [weak self] in self?.toggle() }
         badge.onDragEnd = { [weak self] in self?.savePosition() }
         orb.contentView = badge
@@ -1191,6 +1385,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "打开全部待办", action: #selector(userDashboard), keyEquivalent: "o")
         menu.addItem(withTitle: "新建个人待办", action: #selector(createManual), keyEquivalent: "n")
         menu.addItem(withTitle: "提醒设置", action: #selector(openSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: "自定义桌宠形象", action: #selector(openPetAppearance), keyEquivalent: "")
         menu.addItem(withTitle: "暂停气泡 1 小时", action: #selector(pause), keyEquivalent: "")
         menu.addItem(withTitle: "恢复提醒", action: #selector(resume), keyEquivalent: "")
         menu.addItem(withTitle: "预览一句话提醒", action: #selector(previewSpeech), keyEquivalent: "")
@@ -1200,7 +1395,8 @@ final class DotApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "退出 DotBubble", action: #selector(quit), keyEquivalent: "q")
         for menuItem in menu.items { menuItem.target = self }
         item.menu = menu
-        if CommandLine.arguments.contains("--dashboard") { openDashboard() }
+        if CommandLine.arguments.contains("--pet-settings") { openPetAppearance() }
+        else if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         else if CommandLine.arguments.contains("--preview-speech") { previewSpeech() }
         // The dashboard and onboarding are always opt-in; a normal launch leaves only the orb.
         refresh()
@@ -1216,7 +1412,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if self.preferences.idleMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion &&
                 self.mode == "closed" && !self.badge.isInteracting {
-                let pose: OrbPose = [.blink,.blink,.glanceLeft,.glanceRight,.bob].randomElement() ?? .blink
+                let pose: OrbPose = self.petSkin.enabled ? .bob : ([.blink,.blink,.glanceLeft,.glanceRight,.bob].randomElement() ?? .blink)
                 self.badge.pose = pose
                 DispatchQueue.main.asyncAfter(deadline:.now()+(pose == .blink ? 0.20 : 0.75)) { [weak self] in self?.badge.pose = .normal }
             }
@@ -1263,6 +1459,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         return w
     }
     func refresh() {
+        badge.setPetMotion(preferences.idleMotion)
         let previous = inbox.reminders
         inbox.reload(); let ready = inbox.pending(); badge.count = ready.count
         let help = inbox.helpSnapshot()
@@ -1445,10 +1642,58 @@ final class DotApp: NSObject, NSApplicationDelegate {
         active = nil; mode = "settings"
         let view = SettingsDashboard(preferences: preferences, paused: pausedUntil > Date(),
             launchStatus: loginStatus(), configureLogin: { [weak self] in self?.manageLogin() },
-            save: { [weak self] p in self?.preferences = p; p.save(); self?.applyAppearance(); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
+            openPet: { [weak self] in self?.openPetAppearance() },
+            save: { [weak self] p in self?.preferences = p; p.save(); self?.applyAppearance(); self?.badge.setPetMotion(p.idleMotion); self?.nextPop = Date().addingTimeInterval(Double(p.interval*60)); self?.openDashboard() },
             pauseFor: { [weak self] seconds in self?.pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantPast; self?.openSettings() },
             back: { [weak self] in self?.openDashboard() })
-        render(view, width: 405, height: 620, automatic: false)
+        render(view, width: 405, height: 655, automatic: false)
+    }
+    @objc func openPetAppearance() {
+        active = nil; mode = "pet"
+        let view = PetAppearanceDashboard(skin:petSkin,preview:petImage,
+            choose:{ [weak self] in self?.choosePetImage() },
+            toggle:{ [weak self] enabled in
+                guard let self, !enabled || self.petImage != nil else { return }
+                var changed = self.petSkin; changed.enabled = enabled; self.updatePetSkin(changed)
+            },remove:{ [weak self] in
+                guard let self else { return }
+                self.updatePetSkin(PetSkin(enabled:false,size:self.petSkin.size,data:nil))
+            },resize:{ [weak self] size in
+                guard let self, PetSkin.sizes.contains(size) else { return }
+                var changed = self.petSkin; changed.size = size; self.updatePetSkin(changed)
+            },back:{ [weak self] in self?.openSettings() })
+        render(view,width:405,height:525,automatic:false)
+        NSApp.activate(ignoringOtherApps:true); card?.makeKeyAndOrderFront(nil)
+    }
+    func choosePetImage() {
+        let picker = NSOpenPanel()
+        picker.title = "选择桌宠形象"
+        picker.prompt = "使用这张图片"
+        picker.allowedContentTypes = [.png,.jpeg,.gif]
+        picker.canChooseFiles = true; picker.canChooseDirectories = false; picker.allowsMultipleSelection = false
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do {
+            let imported = try PetSkin.imported(from:url,size:petSkin.size)
+            updatePetSkin(imported)
+        } catch { petError(error) }
+    }
+    func petError(_ error: Error) {
+        let alert = NSAlert(); alert.messageText = "无法更换桌宠形象"
+        alert.informativeText = error.localizedDescription; alert.runModal()
+    }
+    func updatePetSkin(_ next: PetSkin) {
+        do {
+            let image = try next.data.map { try PetImage($0) }
+            try next.save()
+            petSkin = next; petImage = image
+            badge.configurePet(next.enabled ? image : nil,motion:preferences.idleMotion)
+            let current = orb.frame, side = next.displaySize
+            let desired = NSRect(x:current.midX-side/2,y:current.midY-side/2,width:side,height:side)
+            let area = PanelPlacement.closest(NSPoint(x:current.midX,y:current.midY),areas:NSScreen.screens.map(\.visibleFrame))
+            orb.setFrame(PanelPlacement.clamp(desired,to:area),display:true)
+            savePosition()
+            openPetAppearance()
+        } catch { petError(error) }
     }
     func openHistory() {
         active = nil; mode = "history"
@@ -1498,6 +1743,34 @@ final class DotApp: NSObject, NSApplicationDelegate {
     @objc func quit() { NSApplication.shared.terminate(nil) }
 }
 
+// Synthetic original blob used only by the self-test and optional preview renderer.
+func testPetBytes(animated: Bool) throws -> Data {
+    let output = NSMutableData()
+    let kind = animated ? UTType.gif.identifier : UTType.png.identifier
+    guard let dest = CGImageDestinationCreateWithData(output,kind as CFString,animated ? 2 : 1,nil) else {
+        throw PetImage.error("Cannot create test fixture")
+    }
+    if animated { CGImageDestinationSetProperties(dest,[kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFLoopCount:0]] as CFDictionary) }
+    for i in 0..<(animated ? 2 : 1) {
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data:nil,width:64,height:64,bitsPerComponent:8,bytesPerRow:256,space:cs,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw PetImage.error("Cannot create test frame")
+        }
+        let y = CGFloat(8+i*3)
+        context.setFillColor(red:0.98,green:0.80,blue:0.51,alpha:1)
+        context.fillEllipse(in:CGRect(x:8,y:y,width:48,height:44))
+        context.setFillColor(red:0.2,green:0.13,blue:0.08,alpha:1)
+        context.fillEllipse(in:CGRect(x:22,y:y+23,width:4,height:5))
+        context.fillEllipse(in:CGRect(x:38,y:y+23,width:4,height:5))
+        context.fillEllipse(in:CGRect(x:29,y:y+14,width:6,height:3))
+        guard let frame = context.makeImage() else { throw PetImage.error("Cannot render test frame") }
+        let options: CFDictionary? = animated ? [kCGImagePropertyGIFDictionary:[kCGImagePropertyGIFDelayTime:0.20]] as CFDictionary : nil
+        CGImageDestinationAddImage(dest,frame,options)
+    }
+    guard CGImageDestinationFinalize(dest) else { throw PetImage.error("Cannot encode test image") }
+    return output as Data
+}
+
 @MainActor
 func renderSampleViews(to folder: URL) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1523,6 +1796,8 @@ func renderSampleViews(to folder: URL) throws {
         CompanionOrb(speaking:true)
     }.padding(6).environment(\.colorScheme,.dark),named:"speech-en.png")
     try write(CompanionOrb().padding(6).environment(\.colorScheme,.dark),named:"orb.png")
+    let testSkin = PetSkin(enabled:true,size:80,data:try testPetBytes(animated:true))
+    try write(PetAppearanceDashboard(skin:testSkin,preview:try PetImage(testSkin.data!),choose:blank,toggle:{_ in},remove:blank,resize:{_ in},back:blank).environment(\.colorScheme,.dark),named:"pet-appearance.png")
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
         openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "card.png")
     try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
@@ -1540,6 +1815,35 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     setenv("DOTBUBBLE_HOME", dir.path, 1)
     defer { try? FileManager.default.removeItem(at: dir) }
     try AppPaths.prepare()
+    // New skin storage must remain independent of reminder state and source files.
+    precondition(PetSkin.load() == PetSkin() && PetSkin().displaySize == 48)
+    let png = try testPetBytes(animated:false), gif = try testPetBytes(animated:true)
+    let still = try PetImage(png), moving = try PetImage(gif)
+    precondition(still.format == "PNG" && !still.animated && moving.format == "GIF" && moving.animated)
+    let view = BubbleView(frame:NSRect(x:0,y:0,width:80,height:80))
+    view.configurePet(moving,motion:true)
+    let imageView = view.subviews.compactMap { $0 as? PetImageView }.first!
+    precondition(!imageView.isHidden && imageView.image != nil && imageView.hitTest(NSPoint(x:20,y:20)) == nil)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { precondition(imageView.animates) }
+    view.setPetMotion(false); precondition(!imageView.animates)
+    view.configurePet(nil,motion:false); precondition(imageView.isHidden && imageView.image == nil)
+
+    let source = dir.appendingPathComponent("sample.gif"); try gif.write(to:source)
+    var skin = try PetSkin.imported(from:source,size:80); try skin.save()
+    try FileManager.default.removeItem(at:source)
+    precondition(PetSkin.load() == skin && skin.displaySize == 80)
+    skin.enabled = false; try skin.save()
+    precondition(PetSkin.load() == skin && skin.displaySize == 48 && skin.data != nil)
+    skin.enabled = true; skin.size = 96; try skin.save()
+    precondition(PetSkin.load() == skin && skin.displaySize == 96)
+    let bad = dir.appendingPathComponent("bad.gif"); try Data("invalid".utf8).write(to:bad)
+    do { _ = try PetSkin.imported(from:bad,size:64); preconditionFailure("Accepted corrupt skin") }
+    catch { precondition(PetSkin.load() == skin) }
+    let resized = PanelPlacement.clamp(NSRect(x:1400,y:4,width:96,height:96),to:NSRect(x:0,y:0,width:1440,height:900))
+    precondition(resized.maxX <= 1440 && resized.minY >= 0)
+    try PetSkin().save(); precondition(PetSkin.load() == PetSkin())
+    try Data("bad skin".utf8).write(to:AppPaths.skin); precondition(PetSkin.load() == PetSkin())
+    print("PASS: PNG/GIF validation, private skin persistence, source independence, restore/default, resize, corruption fallback")
     let a = Reminder(id: "a", title: "Test", body: "Synthetic only", due: Date().addingTimeInterval(600))
     let b = Reminder(id: "b", title: "Later", body: "Synthetic only")
     let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601

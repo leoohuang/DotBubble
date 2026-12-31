@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/readme/hero.png" alt="DotBubble — a little company for your desktop. A tiny green robot presents a short speech bubble over an illustrative desktop." width="100%">
   <br><br>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.14.0-8DF0C0?style=flat-square&labelColor=26372F" alt="Version v0.14.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.15.0-8DF0C0?style=flat-square&labelColor=26372F" alt="Version v0.15.0"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/macOS-13+-242B28?style=flat-square&logo=apple&logoColor=white" alt="macOS 13 or later"></a>
   <a href="#built-for-macos"><img src="https://img.shields.io/badge/Swift-native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Native Swift"></a>
   <a href="#privacy"><img src="https://img.shields.io/badge/data-local%20first-2F8063?style=flat-square" alt="Local-first data"></a>
@@ -17,7 +17,7 @@ Most reminders demand that you stop what you're doing. DotBubble is a tiny, expr
 
 It brings together personal tasks and reminders from an optional external assistant, without opening a permanent productivity dashboard.
 
-> **Current release:** v0.14.0 is a usable development preview. The desktop interface currently uses Chinese labels. DotBubble is an independent project, not an official ChatGPT plugin.
+> **Current release:** v0.15.0 is a usable development preview. The desktop interface currently uses Chinese labels. DotBubble is an independent project, not an official ChatGPT plugin.
 
 ## The experience
 
@@ -40,6 +40,7 @@ It brings together personal tasks and reminders from an optional external assist
 | | Feature | How it helps |
 | :---: | :--- | :--- |
 | 🫧 | **A living desktop companion** | A draggable orb, idle gestures, one-sentence speech and optional local small talk. |
+| 🐾 | **Make it your own** | Import your own transparent PNG, JPG or animated GIF, choose the size, or switch back to the original robot. |
 | ⏱️ | **Reminders on your terms** | 1–120 minute cadence, 10–30 second bubbles, active hours, temporary pause and smart rotation. |
 | ✅ | **Your tasks, organized** | Create, edit and delete personal tasks; start times, deadlines, priority, search, categories and snooze. |
 | ↩️ | **History and restore** | Review completed items and undo an accidental completion when its source is still available. |
@@ -85,6 +86,7 @@ The installer puts the app in `~/Applications/DotBubble.app` and launches it. No
 | Read a reminder | Click the speech bubble before it disappears. |
 | Create a task | Choose **新建** (New) in the inbox or from the menu bar. |
 | Configure the companion | Open **提醒设置** (Reminder Settings) to choose the cadence, appearance and idle behavior. |
+| Customize your pet | Choose **自定义桌宠形象** in the menu bar or reminder settings. Import PNG/JPG/GIF (up to 10 MB), resize, or return to the default robot. |
 | Preview a bubble | Select **预览一句话提醒** in the menu bar. It does not mark a real task as shown. |
 | Start on login | Optional; choose the login item in settings if supported. Nothing is enabled automatically. |
 
@@ -140,6 +142,7 @@ For a real integration, the producer must send its **complete current reminder s
 
 ## Privacy
 
+- Imported pet art stays in the app's local private data directory; it is not uploaded or bundled with the app.
 - Runtime data lives outside the repository in `~/Library/Application Support/DotBubble/`.
 - Manual reminders have a separate private file, so external sync cannot overwrite them.
 - No network calls, telemetry, stored API key or automatic outgoing email in the desktop app.

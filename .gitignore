@@ -11,3 +11,5 @@ sync-status.json
 requests/
 handled/
 *.log
+
+companion-skin.json

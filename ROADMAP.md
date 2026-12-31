@@ -22,6 +22,10 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 - [x] Optional login-at-start control, explicit user choice (registration not enabled during tests)
 - [x] Better error recovery and isolated test suites
 
+## v0.15 — Personal companion
+- [x] Local custom PNG/JPG/GIF pet, adjustable size and original robot fallback.
+- [ ] Optional multiple local pet profiles or state-specific animation packs (future feedback).
+
 ## v1.0 — Ready for daily use
 - [x] Reproducible install, uninstall, versioned builds and issue reporting
 - [x] Integration documentation for authorized companion agents, with honest limitations

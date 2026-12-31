@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 — Custom desktop pets
+- Import a local PNG, JPEG or animated GIF, including transparent stickers, with an immediate native preview.
+- Choose 48/64/80/96 point custom size, switch to the default robot, restore the imported image or remove it. Direct drag and speech behavior remain intact.
+- Animated GIF uses native playback, pauses while dragging and honors idle-motion and Reduce Motion preferences; static image pets can bob gently.
+- Private atomic skin storage, image validation and resource limits; no network uploads or bundled third-party character assets.
+
 ## 0.14.0 — Livelier tiny companion
 - Added subtle randomized idle blink, glance and bob poses; respects Reduce Motion, avoids interrupting a drag and keeps the orb in place.
 - A shuffled local phrase list gives the robot occasional small talk about every 1–2 minutes; it never creates or marks a real reminder or claims a real event.

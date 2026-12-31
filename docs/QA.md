@@ -12,3 +12,6 @@ Report reproducible issues with version, macOS version, expected and actual beha
 
 ## v0.13.0
 Speech mode render previews and left/right/vertical placement, title compaction, legacy storage and all previous regression tests verified. Normal launch remains orb-only, and expanded task details stay on demand.
+
+## v0.15.0
+Native image fixture tests validate static PNG and animated GIF, import and restart persistence, switching to the default, resize geometry, corrupted-data fallback and mouse-event transparency. Native image playback configuration is tested with motion enabled/disabled. The custom settings view is rendered with a synthetic image for layout inspection. Real user-imported image playback and physical drag remain field checks.

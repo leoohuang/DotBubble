@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/readme/hero.png" width="100%" alt="DotBubble：一个陪在桌面上的小机器人">
   <br><br>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/版本-v0.14.0-8DF0C0?style=flat-square&labelColor=26372F" alt="v0.14.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/版本-v0.15.0-8DF0C0?style=flat-square&labelColor=26372F" alt="v0.15.0"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/macOS-13+-242B28?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+"></a>
   <br><br>
   <b><a href="README.md">English</a> · <a href="#安装">安装</a> · <a href="#接入助手">接入助手</a></b>
@@ -21,6 +21,7 @@
 ## 已实现
 
 - **陪伴**：可拖动的 48 点小球，眨眼、小幅动作、短气泡和可关闭的闲聊。
+- **自定义形象**：导入本地 PNG、JPG 或 GIF，调节大小，可随时切换回默认机器人。
 - **提醒**：1–120 分钟间隔，10–30 秒停留，安静时段、暂停、任务轮换与延后。
 - **待办**：创建、编辑、删除，优先级、计划日期、开始提醒时间、搜索与分类。
 - **历史**：查看处理记录，在来源仍存在时恢复误标的事项。
@@ -50,6 +51,7 @@ cd DotBubble
 - **移动**：按住小球拖动，位置会记住。
 - **查看**：点击小球打开待办；点击短气泡打开对应详情。
 - **体验**：菜单栏中选择「预览一句话提醒」，再通过待办页面的「新建」创建一个自己的提醒，不用先连接外部助手。
+- **换形象**：在菜单栏选择「自定义桌宠形象」，导入自己的图片或 GIF（10 MB 以内，推荐透明背景），选择大小即可。素材仅存本地。
 - **管理**：在「提醒设置」中调整频率、主题、闲聊、小动作及可选登录启动。
 
 卸载时先关掉可选登录项，再运行 `./scripts/uninstall.sh`。应用会被移到废纸篓，提醒数据和设置保留。
@@ -66,6 +68,6 @@ DotBubble 的本地提醒可独立工作；可选外部脚本或授权助手可�
 
 提醒数据位于 `~/Library/Application Support/DotBubble/`，不应上传到 GitHub。个人创建的任务与外部同步数据分别保存在本地。应用没有内置网络请求或遥测；闲聊为本地预设表达。
 
-当前 v0.14.0 是可用的开发预览，已完成多轮迭代，仍在进行真实日常使用验证。它不是官方 ChatGPT 插件；当前分发方式是本地构建而非经过公证的安装包，也不应作为关键期限的唯一闹钟。
+当前 v0.15.0 是可用的开发预览，已完成多轮迭代，仍在进行真实日常使用验证。它不是官方 ChatGPT 插件；当前分发方式是本地构建而非经过公证的安装包，也不应作为关键期限的唯一闹钟。
 
 [迭代路线](ROADMAP.md) · [更新日志](CHANGELOG.md) · [测试说明](docs/QA.md) · [反馈问题](https://github.com/leoohuang/DotBubble/issues)
