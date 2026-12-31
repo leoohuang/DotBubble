@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.12.0 — Iteration 10/10: Integrated release candidate QA
+- Legacy feed compatibility, linear-time assistance refresh, robust request parsing, scrollable detail, reserved local namespace, secure install and macOS 13 deployment target; full model/adapter and native smoke tests before release.
+
 ## 0.11.0 — Iteration 9/10: Onboarding and install lifecycle
 - Native first-run guide, explicit optional macOS login-item control, original app icon, verified install/upgrade and recoverable uninstall scripts preserving private data.
 

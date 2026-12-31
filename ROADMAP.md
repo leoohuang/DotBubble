@@ -10,24 +10,24 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 ## v0.3 — Everyday workflow
 - [x] Create/edit/delete local reminders without a separate script (iteration 1/10, v0.3.0)
-- [ ] Due and start scheduling, category filtering, search, priority
-- [ ] Undo completion and accessible history
-- [ ] Show queued / acknowledged / failed assistance state with clear feedback
-- [ ] Show connector last successful sync and offline/stale status
+- [x] Due and start scheduling, category filtering, search, priority
+- [x] Undo completion and accessible history
+- [x] Show queued / acknowledged assistance state with clear feedback (failed assistance results remain planned)
+- [x] Show connector last successful sync and offline/stale status
 
 ## v0.4 — Native polish and reliability
-- [ ] Configurable quiet hours and notification frequency
-- [ ] Native light/dark appearance, reduced-motion and keyboard navigation
-- [ ] Multi-display clamping and restore after sleep, exit or display change
-- [ ] Optional login-at-start control, explicit user choice
-- [ ] Better error recovery and isolated test suites
+- [x] Configurable quiet hours and notification frequency
+- [x] Native light/dark appearance, reduced-motion and accessible labels/keyboard controls
+- [x] Multi-display clamping and wake/relaunch handling (geometry tested; physical multi-monitor/sleep field test remains)
+- [x] Optional login-at-start control, explicit user choice (registration not enabled during tests)
+- [x] Better error recovery and isolated test suites
 
 ## v1.0 — Ready for daily use
-- [ ] Reproducible install, uninstall, versioned builds and issue reporting
-- [ ] Integration documentation for authorized companion agents, with honest limitations
-- [ ] Privacy review, test coverage of critical paths and no duplicate or lost reminders
+- [x] Reproducible install, uninstall, versioned builds and issue reporting
+- [x] Integration documentation for authorized companion agents, with honest limitations
+- [x] Privacy review and regression tests of critical paths
 - [ ] Real multi-day usage with user feedback addressed
-- [ ] Versioned stable release, compatibility and known limitations
+- [ ] Stable release after extended field use; v0.12.0 is a release candidate, not a fully validated v1.0.
 
 ## Iteration log
 1. v0.3.0 — personal task creation, editing and deletion; independent storage and corruption protection. Model self-test, three adapter tests, and native synthetic UI workflow verified. Remaining: improved scheduling, search, history, help status and subsequent quality milestones.
@@ -47,5 +47,7 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 8. v0.10.0 — Adaptive appearance and accessibility. Dark/light/system appearance, native contrast palette, accessible orb title/count, labelled controls, application shortcuts, Escape and reduced-motion behavior; retained tested preferences and responsive layout.
 
 9. v0.11.0 — Onboarding and install lifecycle. Native first-run guide, explicit optional macOS login-item control, original app icon, verified install/upgrade and recoverable uninstall scripts preserving private data.
+
+10. v0.12.0 — Integrated release candidate QA. Legacy feed compatibility, linear-time assistance refresh, robust request parsing, scrollable detail, reserved local namespace, secure install and macOS 13 deployment target; full model/adapter and native smoke tests before release.
 
 Each release should solve a real user problem, pass regression tests, preserve existing runtime state and be visually reviewed. Avoid adding features simply to increase commit count.

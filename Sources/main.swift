@@ -25,6 +25,21 @@ struct Reminder: Codable, Equatable {
         return due.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }
+extension Reminder {
+    enum CodingKeys: String, CodingKey { case id, title, body, category, due, url, source, priority, startsAt }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        body = try c.decode(String.self, forKey: .body)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "提醒"
+        due = try c.decodeIfPresent(Date.self, forKey: .due)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+        startsAt = try c.decodeIfPresent(Date.self, forKey: .startsAt)
+    }
+}
 enum AssistanceStatus: Equatable {
     case none, queued, handled
 }
@@ -286,11 +301,13 @@ final class Inbox {
         }
     }
     func pendingHelpIDs() -> Set<String> { Set(helpEvents(in: AppPaths.requests).map(\.reminderID)) }
-    func helpStatus(for id: String) -> AssistanceStatus {
-        if helpEvents(in: AppPaths.requests).contains(where: { $0.reminderID == id }) { return .queued }
-        if helpEvents(in: AppPaths.handled).contains(where: { $0.reminderID == id }) { return .handled }
-        return .none
+    func helpSnapshot() -> [String: AssistanceStatus] {
+        var result: [String: AssistanceStatus] = [:]
+        for event in helpEvents(in: AppPaths.handled) { result[event.reminderID] = .handled }
+        for event in helpEvents(in: AppPaths.requests) { result[event.reminderID] = .queued }
+        return result
     }
+    func helpStatus(for id: String) -> AssistanceStatus { helpSnapshot()[id] ?? .none }
     func requestHelp(_ reminder: Reminder) throws {
         guard !pendingHelpIDs().contains(reminder.id) else { return }
         try FileManager.default.createDirectory(at: AppPaths.requests, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -422,12 +439,12 @@ struct ReminderCard: View {
                         Text(r.dueLabel() ?? "").font(.system(size: 11, weight: .medium)).foregroundStyle(due < Date() ? .orange : muted)
                     }
                 }
-                Text(r.title).font(.system(size: 23, weight: .semibold, design: .default))
-                    .foregroundStyle(textColor).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(r.body).font(.system(size: 13)).foregroundStyle(muted)
-                    .lineSpacing(4).lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 2)
+                if demoMode {
+                    reminderText(r)
+                    Spacer(minLength: 2)
+                } else {
+                    ScrollView { reminderText(r).frame(maxWidth: .infinity, alignment: .leading) }
+                }
                 if queued {
                     CapsuleLabel(symbol: "clock.badge.checkmark", text: "协助请求已排队，等待助手同步")
                 } else if handled {
@@ -477,6 +494,14 @@ struct ReminderCard: View {
         )
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(mint.opacity(0.22), lineWidth: 1))
     }
+    private func reminderText(_ r: Reminder) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(r.title).font(.system(size: 23,weight: .semibold)).foregroundStyle(textColor)
+                .fixedSize(horizontal: false,vertical: true).accessibilityAddTraits(.isHeader)
+            Text(r.body).font(.system(size: 13)).foregroundStyle(muted).lineSpacing(4)
+                .fixedSize(horizontal: false,vertical: true)
+        }
+    }
 }
 
 struct InboxDashboard: View {
@@ -503,7 +528,7 @@ struct InboxDashboard: View {
     var pause: () -> Void
     var close: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("你的待办").font(.system(size: 25, weight: .bold)).foregroundStyle(textColor)
@@ -579,7 +604,7 @@ struct InboxDashboard: View {
             }
             Text(syncText + "  ·  " + windowLabel).foregroundStyle(muted).font(.system(size: 10))
         }.padding(24)
-            .frame(width: 405, height: 530)
+            .frame(width: 405, height: 580)
             .onChange(of: query) { _ in searchChanged(query, selectedCategory) }
             .onChange(of: selectedCategory) { _ in searchChanged(query, selectedCategory) }
             .background(RoundedRectangle(cornerRadius: 26).fill(ink))
@@ -943,7 +968,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.object(forKey: "nextPop") as? Date ?? .distantPast }
         set { UserDefaults.standard.set(newValue, forKey: "nextPop") }
     }
-    var panelSize = NSSize(width: 405, height: 530)
+    var panelSize = NSSize(width: 405, height: 580)
     var interval: TimeInterval {
         get { TimeInterval(preferences.interval * 60) }
         set { preferences.interval = Int(newValue / 60); preferences.save(); nextPop = Date().addingTimeInterval(newValue) }
@@ -1031,7 +1056,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
     func refresh() {
         let previous = inbox.reminders
         inbox.reload(); let ready = inbox.pending(); badge.count = ready.count
-        let help = Dictionary(uniqueKeysWithValues: inbox.reminders.map { ($0.id, inbox.helpStatus(for: $0.id)) })
+        let help = inbox.helpSnapshot()
         let helpChanged = lastHelp != help
         lastHelp = help
         let changed = lastReadyIDs != ready.map(\.id)
@@ -1041,7 +1066,9 @@ final class DotApp: NSObject, NSApplicationDelegate {
         if previous != inbox.reminders || changed || helpChanged || syncChanged {
             if mode == "dashboard" { openDashboard() }
             else if let r = active, !inbox.reminders.contains(where: { $0.id == r.id }) { dismiss() }
-            else if helpChanged, let r = active, !detailWasAutomatic { show(r, automatic: false) }
+            else if !detailWasAutomatic, let r = active, let actual = inbox.reminders.first(where: { $0.id == r.id }), helpChanged || actual != r || syncChanged {
+                show(actual, automatic: false, recordShown: false)
+            }
         }
         let hour = Calendar.current.component(.hour, from: Date())
         guard preferences.automatic, Date() >= pausedUntil, NotificationPreferences.allowed(hour: hour, start: preferences.activeStart, end: preferences.activeEnd), Date() >= nextPop, card == nil else { return }
@@ -1097,7 +1124,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             }
         }
     }
-    func show(_ r: Reminder?, automatic: Bool) {
+    func show(_ r: Reminder?, automatic: Bool, recordShown: Bool = true) {
         active = r; mode = "detail"; detailWasAutomatic = automatic
         let list = inbox.pending()
         let index = list.firstIndex(where: { $0.id == r?.id }) ?? 0
@@ -1109,7 +1136,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
             done: { [weak self] in self?.complete() }, snooze: { [weak self] seconds in self?.snooze(seconds) },
             request: { [weak self] in self?.requestHelp() }, next: { [weak self] in self?.nextReminder() })
         render(view, width: 372, height: 335, automatic: automatic)
-        if let r { inbox.shown(r.id) }
+        if recordShown, let r { inbox.shown(r.id) }
     }
     @objc func openDashboard() {
         inbox.reload(); active = nil; mode = "dashboard"
@@ -1117,6 +1144,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
         let deferred = inbox.deferred()
         if !(ready + deferred).contains(where: { $0.category == dashboardCategory }) { dashboardCategory = "" }
         let count = inbox.history().count
+        lastReadyIDs = ready.map(\.id); lastHelp = inbox.helpSnapshot(); lastSyncLabel = inbox.syncLabel()
         let view = InboxDashboard(ready: ready, deferred: deferred, completedCount: count, assistance: lastHelp, syncText: syncText(), interval: interval,
             windowLabel: preferences.windowLabel, paused: pausedUntil > Date(),
             openSettings: { [weak self] in self?.openSettings() },
@@ -1131,7 +1159,7 @@ final class DotApp: NSObject, NSApplicationDelegate {
                 if self.pausedUntil > Date() { self.pausedUntil = .distantPast; self.openDashboard() }
                 else { self.pause() }
             }, close: { [weak self] in self?.dismiss() })
-        render(view, width: 405, height: 530, automatic: false)
+        render(view, width: 405, height: 580, automatic: false)
     }
     @objc func openWelcome() {
         active = nil; mode = "welcome"
@@ -1244,7 +1272,7 @@ func renderSampleViews(to folder: URL) throws {
     let mail = Reminder(id: "sample-3", title: "有一封邮件需要回复", body: "可以先请助手拟一份回复，再决定是否发送。", category: "邮件")
     let blank: () -> Void = {}
     try write(ReminderCard(reminder: sample, pending: 3, index: 0, syncText: "示例数据", queued: false, demoMode: true,
-        openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank), named: "card.png")
+        openInbox: blank, close: blank, done: blank, snooze: { _ in }, request: blank, next: blank).environment(\.colorScheme, .dark), named: "card.png")
     try write(InboxDashboard(ready: [sample,later,mail], deferred: [], completedCount: 2, syncText: "示例数据", interval: 1800, demoMode: true,
         select: { _ in }, setInterval: { _ in }, pause: blank, close: blank).environment(\.colorScheme, .dark), named: "inbox.png")
     NSApplication.shared.appearance = NSAppearance(named: .aqua)
@@ -1264,6 +1292,9 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     let b = Reminder(id: "b", title: "Later", body: "Synthetic only")
     let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
     try encoder.encode([a,b,a]).write(to: AppPaths.feed)
+    let legacyDecoder = JSONDecoder(); legacyDecoder.dateDecodingStrategy = .iso8601
+    let legacy = try legacyDecoder.decode(Reminder.self, from: Data(#"{"id":"legacy","title":"Old","body":"Example"}"#.utf8))
+    precondition(legacy.category == "提醒" && legacy.priorityValue == 1)
     let inbox = Inbox()
     precondition(inbox.pending().map(\.id) == ["a","b"])
     inbox.shown("a"); precondition(inbox.next()?.id == "b")
@@ -1313,7 +1344,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(high.matches("searchable", category: "工作") && !high.matches("searchable", category: "学习"))
     inbox.complete(high.id); precondition(inbox.history().first?.id == high.id)
     let reopened = Inbox(); precondition(reopened.history().first?.id == high.id && !reopened.pending().contains { $0.id == high.id })
-    reopened.restore(high.id); precondition(reopened.history().isEmpty == false || !reopened.state.completed.contains(high.id))
+    reopened.restore(high.id); precondition(!reopened.state.completed.contains(high.id))
     precondition(reopened.pending().contains { $0.id == high.id } && !reopened.history().contains { $0.id == high.id })
     try encoder.encode(SyncHeartbeat(checkedAt: now, status: "ok")).write(to: AppPaths.heartbeat)
     precondition(inbox.syncLabel(now: now).contains("最近同步"))
@@ -1331,7 +1362,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     let corrupt = Inbox()
     corrupt.complete(high.id)
     precondition((try? String(contentsOf: AppPaths.state, encoding: .utf8)) == "invalid-state")
-    print("PASS: ordering, deduplication, cooldown, snooze, persistence, help queue; manual create/edit/delete, feed isolation and corruption guard")
+    print("PASS: legacy feed, ordering, priority, future start, search, cooldown, snooze, manual CRUD, history/restore, help lifecycle, sync health, corrupt storage protection, settings and screen geometry")
 } else {
     let app = NSApplication.shared
     let delegate = DotApp()

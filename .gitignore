@@ -8,3 +8,6 @@ state.json
 
 manual-reminders.json
 sync-status.json
+requests/
+handled/
+*.log

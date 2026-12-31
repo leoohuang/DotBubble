@@ -22,6 +22,7 @@ def validate(items):
         if not isinstance(item, dict): raise ValueError("Expected an object")
         for key in ("id","title","body"):
             if not isinstance(item.get(key),str) or not item[key].strip(): raise ValueError("Missing "+key)
+        if item["id"].startswith("manual:"): raise ValueError("Reserved manual ID namespace")
         if item["id"] in ids: raise ValueError("Duplicate ID")
         ids.add(item["id"])
         for key in ("category","url","source"):
@@ -42,13 +43,22 @@ def main():
     if args.command=="replace":
         items=validate(json.load(sys.stdin)); dump(ROOT/"reminders.json",items); print(f"Saved {len(items)} reminders")
     elif args.command=="show":
-        print(json.dumps({"reminders":read(ROOT/"reminders.json",[]),"state":read(ROOT/"state.json",{}), "manual_reminders":read(ROOT/"manual-reminders.json",[])},ensure_ascii=False,indent=2))
+        result={"reminders":read(ROOT/"reminders.json",[]),"state":read(ROOT/"state.json",{})}
+        try: result["manual_reminders"]=read(ROOT/"manual-reminders.json",[])
+        except (OSError,ValueError): result["manual_reminders"]=[]; result["manual_error"]=True
+        print(json.dumps(result,ensure_ascii=False,indent=2))
     elif args.command=="record-sync":
         if args.id not in ("ok","error"): raise ValueError("Expected ok or error")
         checked=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         dump(ROOT/"sync-status.json",{"checkedAt":checked,"status":args.id})
     elif args.command=="pending-requests":
-        print(json.dumps([read(p,{}) for p in sorted((ROOT/"requests").glob("*.json"))],ensure_ascii=False,indent=2))
+        pending=[]
+        for path in sorted((ROOT/"requests").glob("*.json")):
+            try:
+                event=read(path,{})
+                if isinstance(event,dict) and event.get("id") and event.get("reminderID"): pending.append(event)
+            except (OSError,ValueError): print("Skipped unreadable local request; retained original file.",file=sys.stderr)
+        print(json.dumps(pending,ensure_ascii=False,indent=2))
     elif args.command=="ack":
         import uuid
         name=str(uuid.UUID(args.id))

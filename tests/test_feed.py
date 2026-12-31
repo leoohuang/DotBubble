@@ -39,6 +39,14 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(status["status"],"ok")
         self.assertNotEqual(self.run_feed("record-sync","invalid").returncode,0)
         self.assertEqual(json.loads((self.root/"sync-status.json").read_text()),status)
+    def test_manual_isolation(self):
+        manual=[{"id":"manual:local","title":"Local","body":"Private example"}]
+        (self.root/"manual-reminders.json").write_text(json.dumps(manual))
+        feed=[{"id":"remote","title":"Feed","body":"Example"}]
+        self.assertEqual(self.run_feed("replace",data=json.dumps(feed)).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("show").stdout)["manual_reminders"],manual)
+        self.assertNotEqual(self.run_feed("replace",data=json.dumps(manual)).returncode,0)
+        self.assertEqual(json.loads(self.run_feed("show").stdout)["reminders"],feed)
     def test_requests(self):
         import uuid
         req_id=str(uuid.uuid4())

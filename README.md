@@ -4,16 +4,26 @@
 
 **A lightweight, native macOS desktop companion for the things that actually need your attention.**
 
-[![Version](https://img.shields.io/badge/version-0.11.0-8DF0C0?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.12.0-8DF0C0?style=flat-square)](CHANGELOG.md)
 [![macOS](https://img.shields.io/badge/macOS-13%2B-222222?style=flat-square)](#quick-start)
 [![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?style=flat-square)](#how-it-works)
 
 <img src="docs/card.png" alt="DotBubble reminder card rendered using fictional data" width="370">
-<img src="docs/inbox.png" alt="DotBubble inbox using fictional data" width="370">
+<img src="docs/inbox.png" alt="DotBubble dark inbox using fictional data" width="370">
+<img src="docs/inbox-light.png" alt="DotBubble light inbox using fictional data" width="370">
 
 </div>
 
 DotBubble lives in a draggable desktop orb, shows one actionable card at a time, and gives you a compact inbox with your pending, snoozed and handled items, including tasks you create yourself. It is an independent early-stage project, not an official ChatGPT plugin.
+
+## Features in the current release candidate
+
+- Create, edit and delete personal tasks, assign low/normal/high priority and a deadline, optionally delay the start of reminders.
+- Search title, notes and categories; browse pending, deferred and completed tasks. Restore a completed task while its source is still available.
+- Request assistant help, view pending/acknowledged status, and request again after a confirmed response.
+- Configure 15–120 minute intervals, active hours (including overnight), popup duration, temporary pause, automatic popups and dark/light/system appearance.
+- Native desktop orb and menu bar, display-aware placement, persisted cooldown and wake grace period, reduced-motion and accessible controls.
+- First-run guide, independent local storage and safe install/upgrade/uninstall. Optional macOS login item is not enabled by default.
 
 ## Why DotBubble?
 
@@ -31,14 +41,14 @@ git clone https://github.com/leoohuang/DotBubble.git
 cd DotBubble
 ./scripts/build.sh
 python3 tests/test_feed.py
-open .build/DotBubble.app
+./scripts/install.sh
 ```
 
-The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, copy the built app to your own Applications directory. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to toggle the inbox; drag it to reposition (position persists). Choose a 15-, 30-, or 60-minute reminder cadence and snooze individual items. The default automatic popup window is 08:00–22:00 local time. No login launch is enabled by default.
+The build produces an ad-hoc-signed local application, not a notarized distribution. For everyday use, the installer places the built app in your Applications directory, keeps previous versions in a local backup folder and preserves runtime files. The menu-bar sparkle opens the inbox, pauses reminders, resumes, opens ChatGPT, or quits. Click the orb to toggle the inbox; drag it to reposition (position persists). Choose a 15-, 30-, 60- or 120-minute cadence and snooze individual items. The default automatic popup window is 08:00–22:00 local time. The settings panel allows you to manage a login item; macOS may require approval or a differently signed app, and nothing is enabled automatically. To remove the app, first disable the login item, then use `./scripts/uninstall.sh`; it moves the app to Trash and leaves private task data and preferences intact.
 
 ### Personal reminders
 
-Click **新建** (New) in the inbox or **新建个人待办** in the menu bar. Enter a title, optional notes, a category and optional planned date/time, then save. A personal reminder has a pencil button in its detail card for editing. Deletion requires a second click and is blocked while an associated help request remains pending. Your local reminders join the inbox and use the same snooze and completion actions as producer-supplied items. The planned date controls priority, not the exact popup time.
+Click **新建** (New) in the inbox or **新建个人待办** in the menu bar. Enter a title, optional notes, a category and optional planned date/time, then save. A personal reminder has a pencil button in its detail card for editing. Deletion requires a second click and is blocked while an associated help request remains pending. Your local reminders join the inbox and use the same snooze and completion actions as producer-supplied items. Priority and overdue deadlines determine ordering. A delayed start prevents automatic reminders until that time; a deadline does not guarantee an exact alarm, since the popup cadence and active hours still apply.
 
 Manual reminders use a separate private, atomically written `manual-reminders.json` file. Replacing the producer feed never removes personal tasks. An unreadable manual file is preserved rather than silently overwritten. Local task IDs use the reserved `manual:` prefix; producers should use a different namespace. The file stays local unless you explicitly request help or choose to share it.
 
@@ -61,15 +71,16 @@ python3 scripts/feed.py replace <<'JSON'
 JSON
 ```
 
-Use stable IDs to preserve completion and snooze across refreshes. `due` is optional and sorts pending reminders by urgency; it is not a delayed start time. Categories, source references and titles are plain text. The adapter rejects duplicate IDs and writes atomically.
+Use stable IDs to preserve completion and snooze across refreshes. `due` is optional and sorts pending reminders by urgency; `startsAt` optionally delays eligibility, and `priority` is an optional integer (0 low, 1 normal, 2 high). Use UTC timestamps. Producer IDs must not start with the reserved `manual:` prefix. Categories, source references and titles are plain text. The adapter rejects duplicate IDs and writes atomically.
 
 | Command | Purpose |
 | --- | --- |
-| `python3 scripts/feed.py show` | Read current reminders and local status |
+| `python3 scripts/feed.py show` | Read current feed, local status and manual reminders (private; do not commit) |
+| `python3 scripts/feed.py record-sync ok\|error` | Record a successful or failed producer check, even when no data changes |
 | `python3 scripts/feed.py pending-requests` | Read explicit local help requests |
 | `python3 scripts/feed.py ack <UUID>` | Acknowledge a request after verified handling |
 
-When a user taps **协助**, the app records a local help request. The companion agent must be connected and polling the queue. The app itself does not send an email, perform the task, or directly invoke ChatGPT. Repeated clicks do not create duplicate pending requests.
+When a user taps **协助**, the app records a local help request. The companion agent must be connected and polling the queue. The app itself does not send an email, perform the task, or directly invoke ChatGPT. Repeated clicks do not create duplicate pending requests. After the producer has actually sent a response, acknowledge the request; this updates the card to show that a response was provided. The app does not directly invoke an AI API, read email, or imply that an external action has happened. A producer check writes a heartbeat so the UI distinguishes stale data from actual checks.
 
 ## How it works
 
@@ -92,7 +103,7 @@ python3 tests/test_feed.py
 .build/DotBubble.app/Contents/MacOS/DotBubble --render-demo "$PWD/docs"
 ```
 
-See [roadmap](ROADMAP.md) and [changelog](CHANGELOG.md). The app cannot guarantee delivery when the computer is asleep, disconnected, or the producer is unavailable; don't use it as an emergency alarm or your only deadline notification.
+See [roadmap](ROADMAP.md), [changelog](CHANGELOG.md), and the [release QA record](docs/QA.md). The app cannot guarantee delivery when the computer is asleep, disconnected, or the producer is unavailable; don't use it as an emergency alarm or your only deadline notification.
 
 ## 中文
 
