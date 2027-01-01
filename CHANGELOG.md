@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.2 — Match manual chat assistance to the original request
+- Explicitly copied help text includes the exact queued request UUID; copying never acknowledges, sends or completes a task. A later request gets a different UUID.
+- Documented producer-side verified-response reconciliation, preserving the manual handoff and local-only design.
+- Adapter rejects mismatched event IDs; exact acknowledgement is idempotent and leaves unrelated requests and completion history intact.
+- Swift model tests and isolated adapter lifecycle tests cover copy, acknowledgement, retry and mismatched records. Live manual chat routing still depends on the connected assistant.
+
 ## 0.15.1 — Clear help-request feedback
 - Show a prominent queued panel explaining that local help requests wait for the next producer sync, not real-time delivery.
 - Explicit copy-to-chat shortcut and visible copied confirmation; the user controls when and where to send. No automatic chat, external API or false acknowledgement.

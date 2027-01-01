@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/readme/hero.png" alt="DotBubble — a little company for your desktop. A tiny green robot presents a short speech bubble over an illustrative desktop." width="100%">
   <br><br>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.15.1-8DF0C0?style=flat-square&labelColor=26372F" alt="Version v0.15.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.15.2-8DF0C0?style=flat-square&labelColor=26372F" alt="Version v0.15.2"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/macOS-13+-242B28?style=flat-square&logo=apple&logoColor=white" alt="macOS 13 or later"></a>
   <a href="#built-for-macos"><img src="https://img.shields.io/badge/Swift-native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Native Swift"></a>
   <a href="#privacy"><img src="https://img.shields.io/badge/data-local%20first-2F8063?style=flat-square" alt="Local-first data"></a>
@@ -17,7 +17,7 @@ Most reminders demand that you stop what you're doing. DotBubble is a tiny, expr
 
 It brings together personal tasks and reminders from an optional external assistant, without opening a permanent productivity dashboard.
 
-> **Current release:** v0.15.1 is a usable development preview. The desktop interface currently uses Chinese labels. DotBubble is an independent project, not an official ChatGPT plugin.
+> **Current release:** v0.15.2 is a usable development preview. The desktop interface currently uses Chinese labels. DotBubble is an independent project, not an official ChatGPT plugin.
 
 ## The experience
 
@@ -44,7 +44,7 @@ It brings together personal tasks and reminders from an optional external assist
 | ⏱️ | **Reminders on your terms** | 1–120 minute cadence, 10–30 second bubbles, active hours, temporary pause and smart rotation. |
 | ✅ | **Your tasks, organized** | Create, edit and delete personal tasks; start times, deadlines, priority, search, categories and snooze. |
 | ↩️ | **History and restore** | Review completed items and undo an accidental completion when its source is still available. |
-| ✨ | **Ask an assistant** | Queue help with a prominent waiting state; copy the request to ask immediately in your chat, or wait for the connected producer. |
+| ✨ | **Ask an assistant** | Queue help with a prominent waiting state; copy the request with its stable ID to ask in your chat, or wait for the connected producer. |
 | 🎨 | **Native and adaptable** | Dark, light or system appearance; accessible controls, reduced motion and display-aware placement. |
 | 🔒 | **Local-first by design** | Separate private task files and sync state, atomic writes and no built-in telemetry or network dependency. |
 

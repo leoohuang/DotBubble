@@ -58,4 +58,32 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_feed("pending-requests").stdout),[])
         self.assertTrue((self.root/"handled"/(req_id+".json")).is_file())
         self.assertEqual(self.run_feed("ack",req_id).returncode,0)
+    def test_explicit_chat_handoff(self):
+        import uuid
+        one,two=str(uuid.uuid4()),str(uuid.uuid4())
+        directory=self.root/"requests"
+        directory.mkdir()
+        state={"completed":["unrelated"],"snoozed":{}}
+        (self.root/"state.json").write_text(json.dumps(state))
+        for rid in (one,two):
+            (directory/(rid+".json")).write_text(json.dumps({"id":rid,"reminderID":"example","title":"Fictional request"}))
+        # Copying a request (and a simulated chat send) does not modify the local queue.
+        self.assertEqual({e["id"] for e in json.loads(self.run_feed("pending-requests").stdout)},{one,two})
+        # Test fixture stands for an independently verified response to one exact request.
+        self.assertEqual(self.run_feed("ack",one).returncode,0)
+        self.assertEqual([e["id"] for e in json.loads(self.run_feed("pending-requests").stdout)],[two])
+        self.assertEqual(self.run_feed("ack",one).returncode,0)
+        self.assertEqual([e["id"] for e in json.loads(self.run_feed("pending-requests").stdout)],[two])
+        self.assertEqual(json.loads((self.root/"state.json").read_text()),state)
+    def test_mismatched_event_cannot_ack(self):
+        import uuid
+        one,two=str(uuid.uuid4()),str(uuid.uuid4())
+        directory=self.root/"requests"
+        directory.mkdir()
+        bad=directory/(one+".json")
+        bad.write_text(json.dumps({"id":two,"reminderID":"example"}))
+        self.assertEqual(json.loads(self.run_feed("pending-requests").stdout),[])
+        self.assertNotEqual(self.run_feed("ack",one).returncode,0)
+        self.assertNotEqual(self.run_feed("ack",two).returncode,0)
+        self.assertTrue(bad.exists())
 if __name__=="__main__": unittest.main()

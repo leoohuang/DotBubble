@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local-only adapter for agents. Replace feed atomically, read pending help requests."""
-import argparse, datetime, json, os, pathlib, sys, tempfile
+import argparse, datetime, json, os, pathlib, sys, tempfile, uuid
 ROOT = pathlib.Path(os.environ.get("DOTBUBBLE_HOME", str(pathlib.Path.home() / "Library/Application Support/DotBubble")))
 def dump(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -35,6 +35,16 @@ def validate(items):
         if item.get("due") and item.get("startsAt") and item["startsAt"] > item["due"]:
             raise ValueError("startsAt is later than due")
     return items
+def verified_request(path, expected_id):
+    event = read(path, {})
+    if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+        raise ValueError("Invalid request record")
+    if str(uuid.UUID(event["id"])) != expected_id:
+        raise ValueError("Request ID does not match filename")
+    if not isinstance(event.get("reminderID"), str) or not event["reminderID"].strip():
+        raise ValueError("Invalid reminder ID")
+    return event
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("command",choices=["replace","show","pending-requests","ack","record-sync"])
@@ -55,22 +65,26 @@ def main():
         pending=[]
         for path in sorted((ROOT/"requests").glob("*.json")):
             try:
-                event=read(path,{})
-                if isinstance(event,dict) and event.get("id") and event.get("reminderID"): pending.append(event)
+                event=verified_request(path,str(uuid.UUID(path.stem)))
+                pending.append(event)
             except (OSError,ValueError): print("Skipped unreadable local request; retained original file.",file=sys.stderr)
         print(json.dumps(pending,ensure_ascii=False,indent=2))
     elif args.command=="ack":
-        import uuid
         name=str(uuid.UUID(args.id))
         # Legacy Swift generated uppercase UUID names. Accept exact UUID equivalence on any filesystem.
         candidates=[p for p in (ROOT/"requests").glob("*.json") if p.stem.lower()==name]
         dst=ROOT/"handled"/(name+".json")
         dst.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         if not candidates:
-            if any(p.stem.lower()==name for p in dst.parent.glob("*.json")): return
+            handled=[p for p in dst.parent.glob("*.json") if p.stem.lower()==name]
+            if len(handled)==1:
+                verified_request(handled[0],name)
+                return
+            if handled: raise ValueError("Ambiguous handled request ID")
             raise FileNotFoundError("No matching pending request")
         if len(candidates)!=1: raise ValueError("Ambiguous duplicate request ID")
         src=candidates[0]
-        if dst.exists(): raise ValueError("Request already acknowledged with a pending duplicate")
+        if any(p.stem.lower()==name for p in dst.parent.glob("*.json")): raise ValueError("Request already acknowledged with a pending duplicate")
+        verified_request(src,name)
         os.replace(src,dst)
 if __name__=="__main__": main()

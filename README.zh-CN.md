@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/readme/hero.png" width="100%" alt="DotBubble：一个陪在桌面上的小机器人">
   <br><br>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/版本-v0.15.1-8DF0C0?style=flat-square&labelColor=26372F" alt="v0.15.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/版本-v0.15.2-8DF0C0?style=flat-square&labelColor=26372F" alt="v0.15.2"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/macOS-13+-242B28?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+"></a>
   <br><br>
   <b><a href="README.md">English</a> · <a href="#安装">安装</a> · <a href="#接入助手">接入助手</a></b>
@@ -60,7 +60,7 @@ cd DotBubble
 
 DotBubble 的本地提醒可独立工作；可选外部脚本或授权助手可以将邮件、日历、工作事项等写入本地 JSON 提醒数据。DotBubble 本身不读取邮箱、不发送邮件，也不直接调用大模型。
 
-点击「协助」后立即显示请求已收到；等待连接的助手下次同步，不代表实时发送。也可选择「复制请求，立即去问」，到聊天粘贴并自行发送。助手处理并确认后，应用才提示已回应。
+点击「协助」后立即显示请求已收到；等待连接的助手下次同步，不代表实时发送。也可选择「复制请求，立即去问」，到自己的助手对话粘贴并自行发送。复制内容带有唯一协助编号；连接的助手应按编号核对已回应的请求，避免重复回复。仅复制不会发送、确认或完成待办。
 
 首次测试脚本，请使用 [接入指南中的临时目录示例](docs/INTEGRATION.md#feed)：它只演示命令行，不影响正在运行的应用。正式接入时，`replace` 会原子替换整个外部提醒清单，不是追加一条；请提供完整快照，不要将示例数据写入实际使用的目录。手工待办和本地状态单独保存。
 
@@ -68,6 +68,6 @@ DotBubble 的本地提醒可独立工作；可选外部脚本或授权助手可�
 
 提醒数据位于 `~/Library/Application Support/DotBubble/`，不应上传到 GitHub。个人创建的任务与外部同步数据分别保存在本地。应用没有内置网络请求或遥测；闲聊为本地预设表达。
 
-当前 v0.15.1 是可用的开发预览，已完成多轮迭代，仍在进行真实日常使用验证。它不是官方 ChatGPT 插件；当前分发方式是本地构建而非经过公证的安装包，也不应作为关键期限的唯一闹钟。
+当前 v0.15.2 是可用的开发预览，已完成多轮迭代，仍在进行真实日常使用验证。它不是官方 ChatGPT 插件；当前分发方式是本地构建而非经过公证的安装包，也不应作为关键期限的唯一闹钟。
 
 [迭代路线](ROADMAP.md) · [更新日志](CHANGELOG.md) · [测试说明](docs/QA.md) · [反馈问题](https://github.com/leoohuang/DotBubble/issues)

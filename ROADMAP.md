@@ -24,6 +24,7 @@ The goal is not a notification demo, but an assistant people can comfortably kee
 
 ## v0.15 — Personal companion
 - [x] Local custom PNG/JPG/GIF pet, adjustable size and original robot fallback.
+- [x] Copied assistance carries the original request UUID; verified response can reconcile the exact pending event, without completing the task (v0.15.2).
 - [ ] Optional multiple local pet profiles or state-specific animation packs (future feedback).
 
 ## v1.0 — Ready for daily use

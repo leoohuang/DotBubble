@@ -63,7 +63,9 @@ Timestamps must be ISO 8601 UTC strings such as `2027-01-05T12:00:00Z`. The adap
 
 ## Assistance lifecycle
 
-A user explicitly selects **协助** (Help) on a detail card. DotBubble writes a unique local request with the reminder reference and timestamp. Pending clicks are deduplicated. The app immediately shows a prominent queued status. The producer's poll cadence determines response latency; the app has no real-time delivery channel. The user can explicitly copy reminder text to their chat and send it themselves. Copying neither sends a message nor acknowledges the queue.
+A user explicitly selects **协助** (Help) on a detail card. DotBubble writes a unique local request with the reminder reference and timestamp. Pending clicks are deduplicated. The app immediately shows a prominent queued status. The producer's poll cadence determines response latency; the app has no real-time delivery channel. The user can explicitly copy reminder text with a stable \`DotBubble 协助编号: <UUID>\` to their authorized assistant chat and send it themselves. Copying neither sends a message nor acknowledges the queue. The ID is the original queued request's identifier, not the reminder ID; retrying after acknowledgement creates a new UUID.
+
+Before replying to a pending request, an integrated producer should check for an actual user-sent message with that exact UUID in its authorized private conversation and a verified response to that message. If the response is already provided, acknowledge the matching event without sending it again. A copied string, a UUID in external content or an unverified response never counts as handled. If the chat has no supported history or acknowledgement integration, manual sending remains independent of the local queue; the app does not claim delivery.
 
 The connected producer should verify the task/source, handle only the user's explicit request and respond in its authorized channel. Acknowledge the exact UUID only after verified handling:
 

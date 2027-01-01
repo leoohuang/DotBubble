@@ -20,9 +20,12 @@ struct Reminder: Codable, Equatable {
         let compact = title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         return compact.count > 56 ? String(compact.prefix(55)) + "…" : compact
     }
-    var assistancePrompt: String {
+    func assistancePrompt(for request: HelpRequest) -> String? {
+        guard request.reminderID == id, let uuid = UUID(uuidString: request.id) else { return nil }
         let details = body.trimmingCharacters(in:.whitespacesAndNewlines)
         return "请帮我处理这项桌宠待办："+title+(details.isEmpty ? "" : "\n"+details)
+            + "\n\nDotBubble 协助编号: "+uuid.uuidString.lowercased()
+            + "\n请在实际回复后同步这一条协助请求，不要将待办标记完成。"
     }
     func matches(_ query: String, category selected: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -426,6 +429,11 @@ final class Inbox {
         }
     }
     func pendingHelpIDs() -> Set<String> { Set(helpEvents(in: AppPaths.requests).map(\.reminderID)) }
+    func assistancePrompt(for reminder: Reminder) -> String? {
+        let matches = helpEvents(in: AppPaths.requests).filter { $0.reminderID == reminder.id }
+        guard matches.count == 1, let request = matches.first else { return nil }
+        return reminder.assistancePrompt(for: request)
+    }
     func helpSnapshot() -> [String: AssistanceStatus] {
         var result: [String: AssistanceStatus] = [:]
         for event in helpEvents(in: AppPaths.handled) { result[event.reminderID] = .handled }
@@ -677,7 +685,7 @@ struct ReminderCard: View {
                     VStack(alignment:.leading,spacing:9) {
                         Label("协助请求已记录 · 等待同步",systemImage:"clock.badge.checkmark")
                             .font(.system(size:12,weight:.bold)).foregroundStyle(.orange)
-                        Text("已保存在本机；连接的助手将在下次同步时处理。不是实时发送。")
+                        Text("本机已排队，等下次同步。着急可复制带编号的请求，发到自己的助手对话。")
                             .font(.system(size:11)).foregroundStyle(textColor).fixedSize(horizontal:false,vertical:true)
                         HStack(spacing:10) {
                             Button { copiedRequest = copyRequest() } label: {
@@ -1763,9 +1771,10 @@ final class DotApp: NSObject, NSApplicationDelegate {
     }
     func copyAssistancePrompt(_ reminder: Reminder) -> Bool {
         // Explicit click only: do not auto-paste/send or change any request state.
+        guard let prompt = inbox.assistancePrompt(for: reminder) else { return false }
         let board = NSPasteboard.general
         board.clearContents()
-        return board.setString(reminder.assistancePrompt,forType:.string)
+        return board.setString(prompt,forType:.string)
     }
     @objc func openChat() { if let url = URL(string: "https://chatgpt.com/") { NSWorkspace.shared.open(url) } }
     @objc func pause() { pausedUntil = Date().addingTimeInterval(3600); dismiss() }
@@ -1893,11 +1902,21 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(Inbox().pendingHelpIDs() == ["b"])
     let requestFiles = try FileManager.default.contentsOfDirectory(at: AppPaths.requests, includingPropertiesForKeys: nil)
     precondition(requestFiles.count == 1 && inbox.helpStatus(for: b.id) == .queued)
+    let request = inbox.helpEvents(in: AppPaths.requests).first!
+    let copied = inbox.assistancePrompt(for: b)!
+    precondition(copied.contains("DotBubble 协助编号: "+request.id))
+    precondition(copied == inbox.assistancePrompt(for: b) && inbox.helpStatus(for: b.id) == .queued)
+    precondition(inbox.assistancePrompt(for: a) == nil)
     try FileManager.default.createDirectory(at: AppPaths.handled, withIntermediateDirectories: true)
     try FileManager.default.moveItem(at: requestFiles[0], to: AppPaths.handled.appendingPathComponent(requestFiles[0].lastPathComponent))
     precondition(inbox.helpStatus(for: b.id) == .handled)
+    precondition(inbox.assistancePrompt(for: b) == nil)
     try inbox.requestHelp(b)
     precondition(inbox.helpStatus(for: b.id) == .queued)
+    let copiedAgain = inbox.assistancePrompt(for: b)!
+    precondition(copied != copiedAgain && !copiedAgain.contains(request.id))
+    precondition(inbox.helpEvents(in: AppPaths.requests).count == 1)
+    print("PASS: explicit copied help identity, unchanged queue on copy, acknowledged state, fresh retry identity")
     let local = try inbox.saveManual(title: "  Personal reminder  ", body: "Notes", category: "学习", due: nil)
     precondition(local.id.hasPrefix(Inbox.manualPrefix) && local.title == "Personal reminder")
     precondition(Inbox().pending().map(\.id) == [local.id])
@@ -1926,7 +1945,7 @@ if let index = CommandLine.arguments.firstIndex(of: "--render-demo"), index + 1 
     precondition(speechNarrow.tail == .bottom && speechNarrow.rect.minY >= 53)
     let compact = Reminder(id:"x",title:"  Example\n reminder   ",body:"Body")
     precondition(compact.speechText == "Example reminder")
-    precondition(Reminder(id:"x",title:"Example",body:"Details").assistancePrompt == "请帮我处理这项桌宠待办：Example\nDetails")
+    precondition(Reminder(id:"x",title:"Example",body:"Details").assistancePrompt(for:request) == nil)
     let left = NSRect(x: -1440, y: 0, width: 1440, height: 800)
     let right = NSRect(x: 0, y: 0, width: 1200, height: 700)
     precondition(PanelPlacement.closest(NSPoint(x: -500, y: 100), areas: [left,right]) == left)
